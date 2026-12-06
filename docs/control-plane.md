@@ -66,7 +66,7 @@ Control listens on one TLS 1.3 port that requires a client certificate from ever
 
 ### Post-quantum rules for the control protocol
 
-The December 2026 guidance from the NSA, the UK NCSC, eight technology companies and the cryptographers who reviewed Anthropic's lattice research agrees on four points: migrate to post-quantum cryptography now, combine schemes built on different mathematics, use the highest security level an application supports, and make each algorithm replaceable. Connections between control, nodes and operators keep these rules:
+The December 2026 guidance from the NSA, eight technology companies and the cryptographers who reviewed Anthropic's lattice research agrees on four points: migrate to post-quantum cryptography now, combine schemes built on different mathematics, use the highest security level an application supports, and make each algorithm replaceable. Connections between control, nodes and operators keep these rules:
 
 | Rule | How it holds |
 | --- | --- |

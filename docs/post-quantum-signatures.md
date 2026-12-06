@@ -4,6 +4,8 @@ Status: evaluated 6 December 2026 against `3a38a40`; built in 5.0 with ML-DSA-65
 
 ## Verdict
 
+The verdict as evaluated. 5.0 moved to ML-DSA-65 without the CA rotation it calls for ([Outcome](#outcome)).
+
 Move to ML-DSA (FIPS 204), and make that move a configuration change through crypto agility and CA rotation, which tug lacks today and needs anyway for its 10-year CA.
 
 - tug's existing certificate code already works with ML-DSA on Node 24.19 and 26: `@peculiar/x509` builds ML-DSA certificates and verifies ML-DSA CSRs through WebCrypto, mutual TLS with tug's server options succeeds, and `peerIdentity` reads the identity. What blocks it is the hard-coded P-256 in `src/pki.ts`.
@@ -20,6 +22,8 @@ The review group's recommendations shape this record: keep migrating, "choose th
 Sources: [Tenable FAQ on the lattice papers](https://www.tenable.com/blog/anthropics-lattice-cryptography-papers-what-they-mean-for-post-quantum-security), [paddo.dev summary](https://paddo.dev/blog/it-was-lattices/), [Reuters via CBC](https://www.cbc.ca/news/world/us-ai-tech-cryptography-joint-warning-9.7446062).
 
 ## Where P-256 anchors trust in tug
+
+As of the evaluated commit `3a38a40`. 5.0 replaced these constants with a signature profile per CA ([Outcome](#outcome)).
 
 | Place | What is hard-coded | What a forged signature gives an attacker |
 | --- | --- | --- |
@@ -94,6 +98,8 @@ Through tug's code path on both versions, WebCrypto keys with `@peculiar/x509` 3
 
 ## Recommendation
 
+The recommendation as evaluated, kept for the record. 5.0 differs from it: ML-DSA-65 leaves and CA, no SLH-DSA root yet ([Outcome](#outcome)).
+
 | Role | Algorithm | Reason |
 | --- | --- | --- |
 | Leaf certificates (control server, nodes, operators) | ML-DSA-87 (5.0 ships ML-DSA-65, see [Outcome](#outcome)) | Highest ML-DSA level, the CNSA 2.0 choice, about 10 KB more per full handshake than ML-DSA-65 |
@@ -102,6 +108,8 @@ Through tug's code path on both versions, WebCrypto keys with `@peculiar/x509` 3
 | Runtime | CLI on Node 24.19+, control and agent image on Node 26 | Only the image signs, and Node 26 has stable WebCrypto ML-DSA |
 
 ## Plan
+
+The plan as proposed, kept for the record. 5.0 built steps 1 and 3 and dropped step 2, the CA rotation ([Outcome](#outcome)).
 
 1. Crypto agility with no default change: replace `KEY_ALG` and `SIGNING` with a signature profile chosen per CA, let `verifyCsr` accept the profile's leaf algorithms, and generate keys through the profile. Move the image to Node 26. Unit tests run with ML-DSA keys.
 2. CA rotation, needed for the 10-year CA regardless: a new CA that control trusts alongside the old one, credentials and agents that receive both CAs before control presents the new chain, leaves reissued under the new CA at renewal, a server certificate that carries both control names, then retirement of the old CA. The credential file stays `v: 1` only if a CA bundle in `ca` and the control name derived from its first certificate keep working in older releases of the major; otherwise it is a format change that needs a major.

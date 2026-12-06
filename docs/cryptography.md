@@ -37,7 +37,7 @@ An attacker who records encrypted traffic today can decrypt it once a large quan
 
 tug sets no key exchange groups and relies on OpenSSL 3.5's defaults, which offer and prefer X25519MLKEM768 on both sides. X25519MLKEM768 combines classical X25519 with ML-KEM-768 (FIPS 203), so a weakness found in either one alone does not expose a recording. The cryptographers who reviewed the November 2026 lattice research recommend hybrids like this one.
 
-`engines.node` is `>=24.19.0`: Node 24.19 bundles OpenSSL 3.5 and reports the group a connection negotiated, which `tug doctor` and the PKI tests read. Node releases before 22.20 and 24.5 bundle OpenSSL 3.0, which has no ML-KEM, and a Node package from a Linux distribution can link the system OpenSSL instead of the bundled one. npm only warns about `engines`, and such a CLI still connects over classical key exchange, which is why `tug doctor` opens a connection to control and reports the group it negotiated. When control cannot be reached, the check says the group is not verified and whether the running runtime offers the hybrid group. The control and agent image runs Node 26.
+`engines.node` is `>=24.19.0`: Node 24.19 bundles OpenSSL 3.5 and reports the group a connection negotiated, which `tug doctor` and the PKI tests read. Node releases before 22.20 and 24.5 bundle OpenSSL 3.0, which has no ML-KEM, and a Node package from a Linux distribution can link the system OpenSSL instead of the bundled one. npm only warns about `engines`, so the CLI checks the Node version itself and refuses to start on an older one. It cannot tell which OpenSSL a distribution's Node links, and such a CLI connects to a P-256 control over classical key exchange, which is why `tug doctor` opens a connection to control and reports the group it negotiated. When control cannot be reached, the check says the group is not verified and whether the running runtime offers the hybrid group. The control and agent image runs Node 26.
 
 Control accepts classical key exchange from such clients, which matters only on a control that still signs with P-256: a client without OpenSSL 3.5 cannot verify an ML-DSA control at all. Refusing classical key exchange changes who can connect, so it needs a major and is a [follow-up](roadmap.md#later--only-if-needed).
 
@@ -53,6 +53,8 @@ ML-DSA-65 is NIST level 3, rated against attacks comparable to breaking AES-192,
 | Control and agents in the tug image (Node 26) | Yes | Yes, through WebCrypto |
 | A Node package that links an OpenSSL older than 3.5, such as a distribution's `nodejs` package on Debian 12 or Ubuntu 24.04, which ship OpenSSL 3.0 | No: connections to an ML-DSA control fail | No |
 
+An ML-DSA-65 credential is about 20 KB as a token, against 2 KB with P-256, and a join key the same. It fits a GitHub Actions secret, which holds 48 KB. Pass one as a file or through a pipe: a terminal prompt cuts a pasted line at 4 KB on Linux and 1 KB on macOS.
+
 A CA keeps its algorithm for life. An installation from before 5.0 keeps its ECDSA P-256 CA, works unchanged, and issues P-256 certificates for new nodes and credentials. `tug doctor` warns about it with `certificates: the control CA signs with ECDSA P-256, which a future quantum computer can forge`.
 
 ### Move an installation to ML-DSA-65
@@ -61,7 +63,7 @@ tug has no CA rotation, so an installation moves to ML-DSA-65 by being provision
 
 1. On the old installation, run `tug backup run`, check it with `tug backup list --check`, and save `tug backup password` for each project.
 2. Set up a new control on a new host with `tug control setup` ([Getting started](getting-started.md#1-install-tug-and-control)). It creates an ML-DSA-65 CA and a new root credential.
-3. Add nodes with `tug node add`, preferably on new servers. A host still enrolled with the old control gets a new ML-DSA-65 key when you add it.
+3. Add nodes with `tug node add` on new servers. Adding a server that the old installation still manages takes it away from that installation: its agent then answers only to the new control, and services the old control placed there keep running unmanaged. To reuse a server, move its workloads off and run `tug node remove <node> --teardown` on the old installation first.
 4. Set each project's secrets again with `tug secret set`, and create operator and CI credentials with `tug credential create`.
 5. Set a backup destination, copy each project's snapshots into its new repository ([Coming from an existing restic setup](migration.md#coming-from-an-existing-restic-setup)), deploy with `tug deploy`, and restore with `tug restore run`.
 6. Point DNS at the new ingress, then retire the old servers ([Retire a host](migration.md#retire-a-host)).

@@ -1,4 +1,5 @@
-FROM node:24-bookworm-slim
+# Node 26, as in the tug image: agents sign with ML-DSA through WebCrypto, which Node 24 marks experimental.
+FROM node:26-bookworm-slim
 WORKDIR /app
 # A fake VPS is a node: Docker Engine only. Agents use the Engine API, so there is no Compose plugin.
 RUN apt-get update \

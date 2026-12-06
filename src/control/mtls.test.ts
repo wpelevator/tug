@@ -9,7 +9,14 @@ import type { Server } from 'node:https';
 import { createApp, listen } from './control.ts';
 import { issueHostCredential } from './credential-issue.ts';
 import { createTransport } from '../transport.ts';
-import { Pki, createCsr, decodeCredential, generateKeyPair, identityUri } from '../pki.ts';
+import {
+  Pki,
+  certificateAlgorithm,
+  createCsr,
+  decodeCredential,
+  generateKeyPair,
+  identityUri,
+} from '../pki.ts';
 import type { Credential, SignatureAlgorithm } from '../pki.ts';
 import { testImageResolver } from '../../tests/helpers.ts';
 
@@ -330,6 +337,50 @@ test('a P-256 control from before 5.0 keeps serving nodes over mTLS and diagnost
       (await s.call(node.credential, 'GET', '/agent/v1/work')).status,
       200,
       'a P-256 node certificate authenticates to a P-256 control',
+    );
+    const renewed = await s.call(node.credential, 'POST', '/agent/v1/renew', { csr: node.csr });
+    assert.equal(renewed.status, 200, `a P-256 node renews: ${JSON.stringify(renewed.body)}`);
+    assert.equal(
+      certificateAlgorithm(renewed.body.certificate),
+      'ecdsa-p256',
+      'the renewed certificate keeps the CA algorithm',
+    );
+
+    const wrong = await generateKeyPair('ml-dsa-65');
+    const refused = await s.call(s.root, 'POST', '/api/v1/nodes/n2/identity', {
+      csr: await createCsr(wrong.privateKeyPem),
+      mode: 'create',
+    });
+    assert.equal(refused.status, 400, 'a CSR of another algorithm is a client error, not a 500');
+    assert.match(
+      refused.body.error,
+      /csr key must be ECDSA P-256, the algorithm of control's CA/,
+      'the refusal names the algorithm control needs',
+    );
+
+    // A join key pins the CA, and the agent makes its key with that CA's algorithm (agent.ts enroll).
+    const minted = await s.call(s.root, 'POST', '/api/v1/nodes/enrollment-credential', {
+      name: 'e1',
+    });
+    const bootstrap: Credential = minted.body.credential;
+    const algorithm = certificateAlgorithm(bootstrap.ca);
+    assert.equal(algorithm, 'ecdsa-p256', 'a join key from a P-256 control pins its P-256 CA');
+    const enrolling = await generateKeyPair(algorithm);
+    const enrolled = await s.call(bootstrap, 'POST', '/agent/v1/enroll', {
+      csr: await createCsr(enrolling.privateKeyPem),
+    });
+    assert.equal(enrolled.status, 200, `a P-256 node enrolls: ${JSON.stringify(enrolled.body)}`);
+    const enrolledNode: Credential = {
+      v: 1,
+      url: enrolled.body.url,
+      ca: enrolled.body.ca,
+      cert: enrolled.body.certificate,
+      key: enrolling.privateKeyPem,
+    };
+    assert.equal(
+      (await s.call(enrolledNode, 'GET', '/agent/v1/work')).status,
+      200,
+      'the enrolled node authenticates',
     );
     const res = await s.call(s.root, 'GET', '/api/v1/diagnostics');
     const certificates = res.body.checks.find((c: { name: string }) => c.name === 'certificates');

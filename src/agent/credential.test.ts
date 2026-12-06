@@ -345,6 +345,30 @@ test('identity --current never reuses an installed key of another algorithm, whi
   );
 });
 
+test('identity --current without --algorithm reuses the installed key whatever its algorithm, as before 5.0', async () => {
+  const s = await enrolled('n1');
+  const csr = await agentIdentityCsr(s.dir, { current: 'n1' });
+  assert.equal(
+    (await verifyCsr(csr, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
+    certKeyHash(s.doc.cert),
+    'a CLI that passes no algorithm keeps the in-place upgrade of node add',
+  );
+});
+
+test('identity --current refuses another node name even when the installed key belongs to another installation', async () => {
+  const s = await enrolled('n1');
+  await assert.rejects(
+    agentIdentityCsr(s.dir, { current: 'n2', algorithm: 'ecdsa-p256' }),
+    /enrolled as node n1 with another installation, not n2; add it as n1, or remove it from that installation first \(`tug node remove n1 --teardown`\)/,
+    'a host enrolled elsewhere is never taken over under a new name, and the message names both ways out',
+  );
+  assert.equal(
+    (await loadAgentDocument(s.dir))?.key,
+    s.doc.key,
+    'a refused request must not change the installed identity',
+  );
+});
+
 test('identity --current on a host with no installed identity behaves like a first enrollment', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-agent-fresh-'));
   const first = await agentIdentityCsr(dir, { current: 'n1' });

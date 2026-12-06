@@ -2,7 +2,7 @@
 '@wpelevator/tug': major
 ---
 
-Post-quantum signatures and key exchange. Before you upgrade, run every CLI, CI runner and laptop on Node.js 24.19 or newer from nodejs.org (was 22.18), then upgrade with `tug upgrade` through to the last node; the steps are in [Upgrading to 5.0](docs/releases.md#upgrading-to-50-post-quantum-signatures).
+Post-quantum signatures and key exchange. Before you upgrade, run every CLI, CI runner and laptop on Node.js 24.19 or newer from nodejs.org (was 22.18; the CLI now refuses to start on an older Node), then upgrade with `tug upgrade` through to the last node; the steps are in [Upgrading to 5.0](docs/releases.md#upgrading-to-50-post-quantum-signatures).
 
 - A new control creates an ML-DSA-65 CA (FIPS 204), and every certificate it issues (control, nodes, operators, join keys) carries an ML-DSA-65 key.
 - An existing control keeps its ECDSA P-256 CA and works unchanged. `tug doctor` warns about it, and an installation moves to ML-DSA-65 by being provisioned again ([Move an installation to ML-DSA-65](docs/cryptography.md#move-an-installation-to-ml-dsa-65)).

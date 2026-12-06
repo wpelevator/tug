@@ -23,15 +23,10 @@ import type { CliRuntime } from '../runtime.ts';
 export const LOCAL_DOCKER_SKIP = 'needed only for --build-local';
 
 /**
- * The `key_exchange` check of `tug doctor`. With `negotiated`, the group a connection to control used, it reports what
- * actually happened, so a classical group fails whichever side lacks ML-KEM. Without it (control unreachable, or a runtime
- * that does not report groups) it falls back to whether this runtime offers the hybrid group. It tests the running
- * process, since `node` on PATH can be a different runtime.
- */
-/**
  * The `key_exchange` doctor check. `negotiated` is the group a verified connection to control used, null when that
  * connection succeeded but the runtime did not report the group, and undefined when control could not be reached. Any
- * ML-KEM group (`X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM1024`, ...) counts as post-quantum.
+ * ML-KEM group (`X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM1024`, ...) counts as post-quantum. It tests the running
+ * process, since `node` on PATH can be a different runtime.
  */
 export function keyExchangeCheck(options: {
   negotiated?: string | null;

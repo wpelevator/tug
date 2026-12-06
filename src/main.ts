@@ -54,9 +54,11 @@ switch (role) {
         const current = flag === -1 ? undefined : process.argv[flag + 1];
         if (flag !== -1 && !current) throw new Error('--current needs a node name');
         const algorithmFlag = process.argv.indexOf('--algorithm');
-        const algorithm = algorithmFlag === -1 ? undefined : process.argv[algorithmFlag + 1];
-        if (algorithm !== undefined && !isSignatureAlgorithm(algorithm))
+        const value = algorithmFlag === -1 ? undefined : process.argv[algorithmFlag + 1];
+        // A flag without a valid value is an error, never the default: a CSR of the wrong algorithm is refused later.
+        if (algorithmFlag !== -1 && !isSignatureAlgorithm(value))
           throw new Error('--algorithm must be ml-dsa-65 or ecdsa-p256');
+        const algorithm = isSignatureAlgorithm(value) ? value : undefined;
         process.stdout.write(
           await agentIdentityCsr(process.env.TUG_STATE_DIR || '/var/lib/tug', {
             current,

@@ -84,8 +84,8 @@ async function pendingKey(stateDir: string, algorithm: SignatureAlgorithm): Prom
  * generated as before, and `node replace` therefore rotates the key.
  *
  * `algorithm` is the algorithm of control's CA, which a new key must use. An installed key of another algorithm belongs
- * to another installation (a host enrolled with a P-256 control and now added to an ML-DSA-65 one), so it is never
- * reused: the host gets a new key.
+ * to another installation (a host enrolled with a P-256 control and now added to an ML-DSA-65 one), so it is not
+ * reused and the host gets a new key. Without `algorithm` (a CLI from before 5.0), the installed key is reused as before.
  */
 export async function agentIdentityCsr(
   stateDir: string,
@@ -93,14 +93,20 @@ export async function agentIdentityCsr(
 ): Promise<string> {
   if (options.current !== undefined) {
     const installed = await loadAgentDocument(stateDir);
-    const algorithm = options.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM;
-    if (installed && keyAlgorithm(installed.key) === algorithm) {
+    if (installed) {
+      const sameInstallation =
+        options.algorithm === undefined || keyAlgorithm(installed.key) === options.algorithm;
+      // Checked first whatever the algorithm: adding a host under another name must never silently take it over.
       if (installed.nodeName !== options.current)
         throw new Error(
-          `this host is enrolled as node ${installed.nodeName}, not ${options.current}; use \`tug node replace ${installed.nodeName}\` to re-enroll it, or remove that node first`,
+          sameInstallation
+            ? `this host is enrolled as node ${installed.nodeName}, not ${options.current}; use \`tug node replace ${installed.nodeName}\` to re-enroll it, or remove that node first`
+            : `this host is enrolled as node ${installed.nodeName} with another installation, not ${options.current}; add it as ${installed.nodeName}, or remove it from that installation first (\`tug node remove ${installed.nodeName} --teardown\`)`,
         );
-      await writeFileDurable(pendingFile(stateDir), JSON.stringify({ v: 1, key: installed.key }));
-      return createCsr(installed.key);
+      if (sameInstallation) {
+        await writeFileDurable(pendingFile(stateDir), JSON.stringify({ v: 1, key: installed.key }));
+        return createCsr(installed.key);
+      }
     }
   }
   return createCsr(await pendingKey(stateDir, options.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM));

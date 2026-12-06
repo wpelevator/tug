@@ -484,6 +484,39 @@ test('a new CA is ML-DSA-65, and an existing P-256 CA keeps signing with P-256',
   );
 });
 
+test('a pki directory written by tug 4.1.0 loads as a P-256 CA and signs P-256 certificates', async () => {
+  // tests/fixtures/pki/v4.1.0 was written by Pki.load(dir, true) at the 4.1.0 release commit (3a38a40).
+  const dir = await tmp();
+  for (const file of ['ca.key', 'ca.crt'])
+    await fs.copyFile(
+      new URL(`../tests/fixtures/pki/v4.1.0/${file}`, import.meta.url),
+      path.join(dir, file),
+    );
+  const pki = await Pki.load(dir, false);
+  assert.equal(pki.algorithm, 'ecdsa-p256', 'the 4.1.0 CA reads as ECDSA P-256');
+  const node = await generateKeyPair('ecdsa-p256');
+  const signed = await pki.signClientCsr(
+    await createCsr(node.privateKeyPem),
+    identityUri('node', 'n1'),
+    60_000,
+  );
+  assert.doesNotThrow(
+    () =>
+      validateInstalledCertificate({
+        cert: signed.cert,
+        ca: pki.caPem,
+        keyPem: node.privateKeyPem,
+        uri: identityUri('node', 'n1'),
+      }),
+    'a certificate the 4.1.0 CA signs under 5.0 validates against that CA',
+  );
+  assert.equal(
+    (await fs.readdir(dir)).sort().join(','),
+    'ca.crt,ca.key',
+    'loading an existing CA writes nothing new to the pki directory',
+  );
+});
+
 test('keys and CSRs work with both algorithms and the algorithm is read from the material', async () => {
   for (const algorithm of ['ml-dsa-65', 'ecdsa-p256'] as const) {
     const keys = await generateKeyPair(algorithm);
