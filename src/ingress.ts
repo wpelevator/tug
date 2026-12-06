@@ -32,6 +32,14 @@ export const CADDY_CONTAINER = 'tug-caddy';
 export const DEFAULT_CADDY_IMAGE = 'caddy:2-alpine';
 const CADDY_ETC = '/etc/caddy';
 
+/** Whether this node runs ingress: control has sent it an ingress configuration, which lives under `stateDir/ingress`. */
+export async function isIngressNode(stateDir: string): Promise<boolean> {
+  return fs.stat(path.join(stateDir, 'ingress')).then(
+    () => true,
+    () => false,
+  );
+}
+
 // ---- Control: endpoints and routes -------------------------------------------------------------
 
 export interface NodeView {

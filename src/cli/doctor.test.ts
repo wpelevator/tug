@@ -5,7 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { startMtlsControl } from '../../tests/helpers.ts';
 import { execCli } from '../../tests/cli-inprocess.ts';
-import { keyExchangeCheck } from './commands/observe.ts';
+import { keyExchangeCheck } from './tls-checks.ts';
+import { explainConnectionError } from './doctor.ts';
+import type { ConnectionDoctorCheck, LocalDoctorContext } from './doctor.ts';
 
 test('doctor waits for the node diagnostic instead of returning the queued command id', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-doctor-'));
@@ -128,7 +130,6 @@ test('the key_exchange check passes any ML-KEM group, fails a classical one and 
   assert.deepEqual(
     keyExchangeCheck({ negotiated: 'X25519MLKEM768', supported: true, versions }),
     {
-      name: 'key_exchange',
       ok: true,
       output: 'X25519MLKEM768 with control (Node 24.19.0, OpenSSL 3.5.4)',
     },
@@ -163,7 +164,6 @@ test('the key_exchange check passes any ML-KEM group, fails a classical one and 
   assert.deepEqual(
     keyExchangeCheck({ negotiated: undefined, supported: true, versions }),
     {
-      name: 'key_exchange',
       ok: true,
       skipped:
         'not verified: control unreachable; this machine offers X25519MLKEM768 (Node 24.19.0, OpenSSL 3.5.4)',
@@ -179,5 +179,32 @@ test('the key_exchange check passes any ML-KEM group, fails a classical one and 
     keyExchangeCheck({ negotiated: undefined, supported: false, versions }).ok,
     false,
     'a runtime without ML-KEM fails even when control cannot be reached',
+  );
+});
+
+test('explainConnectionError returns the first explanation and rethrows an error no check explains', async () => {
+  const ctx: LocalDoctorContext = { capture: async () => '' };
+  const checks: ConnectionDoctorCheck[] = [
+    {
+      name: 'first',
+      explain: async (e) => ((e as Error).message === 'a' ? { ok: false, error: 'A' } : null),
+    },
+    { name: 'second', explain: async () => ({ ok: false, error: 'B' }) },
+  ];
+  assert.deepEqual(
+    await explainConnectionError(checks, new Error('a'), ctx),
+    { name: 'first', ok: false, error: 'A' },
+    'the first check that recognizes the error names the result',
+  );
+  assert.deepEqual(
+    await explainConnectionError(checks, new Error('z'), ctx),
+    { name: 'second', ok: false, error: 'B' },
+    'a check that declines passes the error to the next one',
+  );
+  const unexplained = new Error('connection refused');
+  await assert.rejects(
+    explainConnectionError(checks.slice(0, 1), unexplained, ctx),
+    (e: unknown) => e === unexplained,
+    'an error no check explains is rethrown unchanged, so the command fails with it',
   );
 });

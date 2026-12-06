@@ -100,10 +100,11 @@ test('cli.ts imports no control or agent code, and main.ts imports no CLI code',
   );
 });
 
-test('runtime imports contain no cycles (type-only imports are erased and ignored)', () => {
+test('imports contain no cycles, type-only imports included', () => {
+  // A type-only cycle is erased at runtime but still ties the modules together: one cannot change or move without the
+  // others, and it is the usual sign that a shared module knows about the code that uses it.
   const graph = new Map<string, string[]>();
   for (const edge of importEdges()) {
-    if (edge.typeOnly) continue;
     graph.set(edge.from, [...(graph.get(edge.from) ?? []), edge.to]);
   }
   const state = new Map<string, 'visiting' | 'done'>();
@@ -119,5 +120,9 @@ test('runtime imports contain no cycles (type-only imports are erased and ignore
     state.set(file, 'done');
   };
   for (const file of graph.keys()) visit(file, []);
-  assert.deepEqual(cycles, [], 'no module imports itself through a chain of runtime imports');
+  assert.deepEqual(
+    cycles,
+    [],
+    'no module imports itself through a chain of imports, including import type',
+  );
 });

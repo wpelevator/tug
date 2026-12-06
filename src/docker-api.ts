@@ -748,3 +748,13 @@ export class DockerEngine implements DockerApi {
     await this.call('DELETE', `/images/${encodeURI(ref)}`);
   }
 }
+
+/** The oldest Engine API this client speaks, such as `1.41`. */
+export const MIN_ENGINE_API = API_VERSION.replace(/^v/, '');
+/** The minor number of an Engine API version such as `1.41`; 0 when unparseable. */
+const apiMinor = (version: string | undefined): number => Number(version?.split('.')[1]) || 0;
+
+/** Whether a daemon reporting Engine API `version` speaks at least `MIN_ENGINE_API`; false when it reports none. */
+export function supportsEngineApi(version: string | undefined): boolean {
+  return apiMinor(version) >= apiMinor(MIN_ENGINE_API);
+}

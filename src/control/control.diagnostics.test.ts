@@ -274,3 +274,43 @@ test('control diagnostics report host resources without failing', async () => {
     await s.close();
   }
 });
+
+test('control diagnostics run the ingress checks once any node is an ingress node, disabled or not', async () => {
+  const s = await makeServer(new FakeDocker(), { probePort: async () => 'open' });
+  try {
+    const names = async () =>
+      (await json(await fetch(`${s.base}/api/v1/diagnostics`, { headers: op }))).checks.map(
+        (c: { name: string }) => c.name,
+      );
+    const post = (route: string, body: unknown) =>
+      fetch(`${s.base}${route}`, { method: 'POST', headers: op, body: JSON.stringify(body) });
+    const always = ['sqlite', 'certificates', 'nodes', 'master_key', 'docker', 'resources'];
+    const withIngress = [
+      'sqlite',
+      'certificates',
+      'nodes',
+      'master_key',
+      'docker',
+      'ingress',
+      'ingress_ports',
+      'resources',
+    ];
+    assert.deepEqual(await names(), always, 'with no ingress node the ingress checks are left out');
+    await post('/api/v1/nodes/register', { name: 'edge' });
+    assert.deepEqual(await names(), always, 'a node that is not an ingress node adds no checks');
+    assert.equal((await post('/api/v1/nodes/edge/ingress', { enabled: true })).status, 200);
+    assert.deepEqual(
+      await names(),
+      withIngress,
+      'an ingress node adds both ingress checks in place',
+    );
+    assert.equal((await post('/api/v1/nodes/edge/disable', {})).status, 200);
+    assert.deepEqual(
+      await names(),
+      withIngress,
+      'a disabled ingress node still counts, so the report says it is not serving',
+    );
+  } finally {
+    await s.close();
+  }
+});

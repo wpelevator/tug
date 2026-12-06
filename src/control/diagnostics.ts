@@ -1,3 +1,5 @@
+import type { NodeRow } from '../db/db.ts';
+import type { ControlDoctorCheck } from './doctor.ts';
 import { BACKDATE_MS } from '../pki.ts';
 
 const DAY = 86_400_000;
@@ -129,3 +131,22 @@ export function diagnoseNode(
   }
   return { name: node.name, connectivity, certificate, clockSkew, problems, warnings };
 }
+
+/** `nodes`: each node reports, holds a valid certificate and keeps its clock close to control's. */
+export const nodesDoctorCheck: ControlDoctorCheck = {
+  name: 'nodes',
+  run: async ({ db, staleSeconds }) => {
+    const nowMs = Date.now();
+    const nodes = db
+      .all<NodeRow>('SELECT * FROM nodes ORDER BY name')
+      .map((n) => diagnoseNode(n, nowMs, staleSeconds));
+    const problems = nodes.flatMap((n) => n.problems.map((p) => `${n.name}: ${p}`));
+    const warnings = nodes.flatMap((n) => n.warnings.map((w) => `${n.name}: ${w}`));
+    return {
+      ok: problems.length === 0,
+      nodes: nodes.map(({ problems: _p, warnings: _w, ...rest }) => rest),
+      ...(problems.length && { error: problems.join('; ') }),
+      ...(warnings.length && { warnings }),
+    };
+  },
+};

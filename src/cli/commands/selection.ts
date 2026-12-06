@@ -2,6 +2,7 @@ import { selectMany as pickMany, selectOne as pickOne, terminalSelection } from 
 import type { Choice } from '../selection.ts';
 import type { CliRuntime } from '../runtime.ts';
 import { projectOf, request } from './context.ts';
+import type { ServiceChoice } from './context.ts';
 
 type Load = () => Promise<Choice[]>;
 const one = (rt: CliRuntime, value: string | undefined, question: string, load: Load) =>
@@ -11,10 +12,6 @@ const many = (rt: CliRuntime, question: string, load: Load) =>
 
 export const projectQuery = (rt: CliRuntime): string =>
   `project=${encodeURIComponent(projectOf(rt, {}))}`;
-export interface ServiceChoice {
-  name: string;
-  nodes: { name: string; status: string }[];
-}
 export async function services(rt: CliRuntime): Promise<ServiceChoice[]> {
   return (
     await request<{ services: ServiceChoice[] }>(rt, 'GET', `/api/v1/services?${projectQuery(rt)}`)

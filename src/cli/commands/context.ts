@@ -2,7 +2,6 @@ import { canPrompt } from '../prompt.ts';
 import { err, markWorkStarted, out, resolvePath } from '../runtime.ts';
 import type { CliRuntime } from '../runtime.ts';
 import { selectOne, terminalSelection } from '../selection.ts';
-import type { ServiceChoice } from './selection.ts';
 import { withProgress } from '../progress.ts';
 export { runCapture, runLocal } from '../process.ts';
 import path from 'node:path';
@@ -28,6 +27,12 @@ import type { CliLiveIO, LiveInput, LiveRequest } from '../live.ts';
 import { TERMINAL_DEPLOYMENT_STATES } from '../../protocol.ts';
 import { describeFetchError, errMessage } from '../../errors.ts';
 import type { DeploymentState } from '../../protocol.ts';
+
+/** A service and the nodes it runs on, as `GET /api/v1/services` lists them. */
+export interface ServiceChoice {
+  name: string;
+  nodes: { name: string; status: string }[];
+}
 
 // Templates live two levels above this file's folder: src/templates in dev (`node src/cli.ts`), dist/templates in
 // the built image (`node dist/cli.js`; tools/scripts/copy-templates.js puts them there).

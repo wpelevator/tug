@@ -4,7 +4,6 @@ import path from 'node:path';
 import { format } from 'node:util';
 import type { Readable, Writable } from 'node:stream';
 import type { ResolvedCliConfig } from './config.ts';
-import type { Progress } from './progress.ts';
 
 // The CLI's boundary with the process it runs in. Everything in src/cli that would otherwise read `process.env`,
 // `process.cwd()`, `process.stdin/stdout/stderr`, `console`, a process signal or `process.exitCode` receives a
@@ -26,6 +25,12 @@ export interface CliOutput extends Writable {
   columns?: number;
 }
 
+/** What a prompt needs from a live display it writes over: `createProgress` in `progress.ts` returns one. */
+export interface PausableDisplay {
+  suspend(): void;
+  resume(): void;
+}
+
 /**
  * What one run of the CLI remembers. It lives on the runtime, so two runs never share it and nothing needs resetting
  * between them.
@@ -40,7 +45,7 @@ export interface CliState {
   /** Controls whose version agreement was already checked in this run (base, trusted CA mark and address override). */
   versionChecked: Set<string>;
   /** The innermost running progress display, so a prompt can pause it. */
-  progress?: Progress;
+  progress?: PausableDisplay;
 }
 
 export interface CliRuntime {
