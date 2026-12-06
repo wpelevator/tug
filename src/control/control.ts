@@ -96,12 +96,13 @@ import {
 import { nodeStatus } from './diagnostics.ts';
 import { ensureServerCredential, serverTlsOptions } from './tls-server.ts';
 import { ingressTlsReport } from './ingress-status.ts';
-import { controlCheckFailed, runDoctorChecks } from '../doctor.ts';
+import { runDoctorChecks } from '../doctor.ts';
+import { controlCheckFailed } from './doctor.ts';
 import { controlChecks } from './doctor-checks.ts';
 import { isNodeHost, isPort } from '../node-address.ts';
 import { EdgeChecks } from '../edge-check.ts';
 import { probeTcpPort } from './port-probe.ts';
-import type { PortProbe } from '../doctor.ts';
+import type { PortProbe } from './port-probe.ts';
 import {
   ASK_PORT,
   CADDY_ADMIN_PORT,

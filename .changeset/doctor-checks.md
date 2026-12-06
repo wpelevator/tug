@@ -2,4 +2,4 @@
 '@wpelevator/tug': patch
 ---
 
-`tug doctor` reports the same checks in the same order. Each check is defined by the module that owns what it checks, so a new module brings its own checks without changes to the doctor command ([Doctor checks](docs/architecture.md#doctor-checks)).
+`tug doctor` reports the same checks in the same order. Each role defines its checks next to the code they look at and lists them in one place, so the doctor command, the diagnostics route and the agent never change when a check is added ([Doctor checks](docs/architecture.md#doctor-checks)).

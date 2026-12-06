@@ -1,6 +1,6 @@
 import { clipToColumns, plainText } from './width.ts';
 import { markWorkStarted } from './runtime.ts';
-import type { CliRuntime } from './runtime.ts';
+import type { CliRuntime, PausableDisplay } from './runtime.ts';
 
 /** Where a live (terminal) status line is drawn. */
 export interface LiveOutput {
@@ -77,7 +77,7 @@ export function createProgress(
   let partial = false;
   let timer: ReturnType<typeof setInterval> | undefined;
   let undoIntercept: (() => void) | undefined;
-  let outer: Progress | undefined;
+  let outer: PausableDisplay | undefined;
   const elapsed = () => `[${Math.floor((now() - started) / 1000)}s] ${label}`;
   const clear = () => {
     if (live && drawn) live.write(CLEAR_LINE);

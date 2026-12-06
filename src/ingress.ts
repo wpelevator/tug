@@ -27,8 +27,6 @@ import type {
 import * as tar from 'tar';
 import { collectLogs, isNotFound } from './docker-api.ts';
 import type { DockerApi } from './docker-api.ts';
-import type { NodeDoctorCheck } from './doctor.ts';
-import { CHECK_OUTPUT_LIMIT } from './doctor.ts';
 
 export const CADDY_CONTAINER = 'tug-caddy';
 export const DEFAULT_CADDY_IMAGE = 'caddy:2-alpine';
@@ -40,21 +38,6 @@ export async function isIngressNode(stateDir: string): Promise<boolean> {
     () => false,
   );
 }
-
-/** `ingress.caddy`: on an ingress node, the state of the Caddy container. */
-export const nodeDoctorChecks: NodeDoctorCheck[] = [
-  {
-    name: 'ingress.caddy',
-    applies: ({ stateDir }) => isIngressNode(stateDir),
-    run: async ({ docker }) => ({
-      ok: true,
-      stdout: String((await docker.inspectContainer(CADDY_CONTAINER)).State?.Status).slice(
-        -CHECK_OUTPUT_LIMIT,
-      ),
-      stderr: '',
-    }),
-  },
-];
 const CADDY_ETC = '/etc/caddy';
 
 // ---- Control: endpoints and routes -------------------------------------------------------------

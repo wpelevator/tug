@@ -1,24 +1,21 @@
-import { controlDoctorChecks as sqlite } from '../db/db.ts';
-import { controlDoctorChecks as docker } from '../docker-api.ts';
-import type { ControlDoctorCheck } from '../doctor.ts';
-import { controlDoctorChecks as resources } from '../host-resources.ts';
-import { controlDoctorChecks as nodes } from './diagnostics.ts';
-import { controlDoctorChecks as ingress } from './ingress-status.ts';
-import { controlDoctorChecks as ingressPorts } from './port-probe.ts';
-import { controlDoctorChecks as masterKey } from './secrets.ts';
-import { controlDoctorChecks as certificates } from './tls-server.ts';
+import { certificatesDoctorCheck } from './tls-server.ts';
+import { nodesDoctorCheck } from './diagnostics.ts';
+import type { ControlDoctorCheck } from './doctor.ts';
+import { dockerDoctorCheck, resourcesDoctorCheck, sqliteDoctorCheck } from './host-checks.ts';
+import { ingressDoctorCheck, ingressPortsDoctorCheck } from './ingress-status.ts';
+import { masterKeyDoctorCheck } from './secrets.ts';
 
 /**
- * The checks control runs for `GET /api/v1/diagnostics`, in report order. Each module defines its own checks as
- * `controlDoctorChecks`; add a module's list here, and `doctor-checks.test.ts` fails until you do.
+ * The checks control runs for `GET /api/v1/diagnostics`, in report order. A module exports each check it owns as a
+ * `ControlDoctorCheck`; list it here, and `src/doctor-checks.test.ts` fails until you do.
  */
 export const controlChecks: readonly ControlDoctorCheck[] = [
-  ...sqlite,
-  ...certificates,
-  ...nodes,
-  ...masterKey,
-  ...docker,
-  ...ingress,
-  ...ingressPorts,
-  ...resources,
+  sqliteDoctorCheck,
+  certificatesDoctorCheck,
+  nodesDoctorCheck,
+  masterKeyDoctorCheck,
+  dockerDoctorCheck,
+  ingressDoctorCheck,
+  ingressPortsDoctorCheck,
+  resourcesDoctorCheck,
 ];

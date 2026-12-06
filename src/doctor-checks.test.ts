@@ -8,47 +8,46 @@ import { connectionChecks, localChecks } from './cli/doctor-checks.ts';
 import { controlChecks } from './control/doctor-checks.ts';
 
 const SRC = path.dirname(fileURLToPath(import.meta.url));
-const LISTS: Record<string, readonly { name: string }[]> = {
-  localDoctorChecks: localChecks,
-  connectionDoctorChecks: connectionChecks,
-  controlDoctorChecks: controlChecks,
-  nodeDoctorChecks: nodeChecks,
-};
-const LIST_FILES: Record<string, string> = {
-  localDoctorChecks: 'src/cli/doctor-checks.ts',
-  connectionDoctorChecks: 'src/cli/doctor-checks.ts',
-  controlDoctorChecks: 'src/control/doctor-checks.ts',
-  nodeDoctorChecks: 'src/agent/doctor-checks.ts',
+/** Each check type, the list that runs checks of that type and the file that holds the list. */
+const LISTS: Record<string, { list: readonly { name: string }[]; file: string }> = {
+  LocalDoctorCheck: { list: localChecks, file: 'src/cli/doctor-checks.ts' },
+  ConnectionDoctorCheck: { list: connectionChecks, file: 'src/cli/doctor-checks.ts' },
+  ControlDoctorCheck: { list: controlChecks, file: 'src/control/doctor-checks.ts' },
+  NodeDoctorCheck: { list: nodeChecks, file: 'src/agent/doctor-checks.ts' },
 };
 
-/** Every source module that exports doctor checks, by the export name. */
-function modulesExportingChecks(): { file: string; exportName: string }[] {
-  const found: { file: string; exportName: string }[] = [];
+/** Every exported doctor check in the source, by module, export name and check type. */
+function exportedChecks(): { file: string; exportName: string; type: string }[] {
+  const found: { file: string; exportName: string; type: string }[] = [];
   for (const entry of fs.readdirSync(SRC, { recursive: true, encoding: 'utf8' })) {
     if (!entry.endsWith('.ts') || entry.endsWith('.test.ts')) continue;
     const text = fs.readFileSync(path.join(SRC, entry), 'utf8');
     for (const match of text.matchAll(
-      /^export const ((?:local|connection|control|node)DoctorChecks)\b/gm,
+      /^export const (\w+): (LocalDoctorCheck|ConnectionDoctorCheck|ControlDoctorCheck|NodeDoctorCheck) =/gm,
     ))
-      found.push({ file: entry, exportName: match[1]! });
+      found.push({ file: entry, exportName: match[1]!, type: match[2]! });
   }
   return found;
 }
 
-test('every module that exports doctor checks is included in the list for its side', async () => {
-  const exporters = modulesExportingChecks();
-  assert.ok(exporters.length >= 12, 'the scan finds the modules that define doctor checks');
-  for (const { file, exportName } of exporters) {
+test('every exported doctor check is in the list that runs checks of its type', async () => {
+  const exported = exportedChecks();
+  for (const { file, exportName, type } of exported) {
     const mod = (await import(pathToFileURL(path.join(SRC, file)).href)) as Record<
       string,
-      { name: string }[]
+      { name: string }
     >;
-    for (const check of mod[exportName]!)
-      assert.ok(
-        LISTS[exportName]!.includes(check),
-        `doctor runs the ${check.name} check from src/${file}: add its ${exportName} to ${LIST_FILES[exportName]}`,
-      );
+    const { list, file: listFile } = LISTS[type]!;
+    assert.ok(
+      list.includes(mod[exportName]!),
+      `doctor runs ${exportName} (${mod[exportName]!.name}) from src/${file}: add it to ${listFile}`,
+    );
   }
+  assert.equal(
+    exported.length,
+    Object.values(LISTS).reduce((n, { list }) => n + list.length, 0),
+    'each listed check is exported under its declared type, so the scan above sees it',
+  );
 });
 
 test('each side runs its checks in the documented report order with unique names', () => {
@@ -78,6 +77,6 @@ test('each side runs its checks in the documented report order with unique names
     ['docker.info', 'docker.version', 'ingress.caddy', 'ports.public', 'host.resources'],
     'node check order',
   );
-  for (const [exportName, list] of Object.entries(LISTS))
-    assert.equal(new Set(names(list)).size, list.length, `${exportName} names are unique`);
+  for (const [type, { list }] of Object.entries(LISTS))
+    assert.equal(new Set(names(list)).size, list.length, `${type} names are unique`);
 });

@@ -4,8 +4,7 @@ import path from 'node:path';
 import { format } from 'node:util';
 import type { Readable, Writable } from 'node:stream';
 import type { ResolvedCliConfig } from './config.ts';
-import type { LocalDoctorCheck } from '../doctor.ts';
-import type { Progress } from './progress.ts';
+import type { LocalDoctorCheck } from './doctor.ts';
 
 // The CLI's boundary with the process it runs in. Everything in src/cli that would otherwise read `process.env`,
 // `process.cwd()`, `process.stdin/stdout/stderr`, `console`, a process signal or `process.exitCode` receives a
@@ -31,6 +30,12 @@ export interface CliOutput extends Writable {
  * What one run of the CLI remembers. It lives on the runtime, so two runs never share it and nothing needs resetting
  * between them.
  */
+/** What a prompt needs from a live display it writes over: `createProgress` in `progress.ts` returns one. */
+export interface PausableDisplay {
+  suspend(): void;
+  resume(): void;
+}
+
 export interface CliState {
   /** `--verbose` or `TUG_VERBOSE=1`: stream the output of quiet steps. */
   verbose: boolean;
@@ -41,7 +46,7 @@ export interface CliState {
   /** Controls whose version agreement was already checked in this run (base, trusted CA mark and address override). */
   versionChecked: Set<string>;
   /** The innermost running progress display, so a prompt can pause it. */
-  progress?: Progress;
+  progress?: PausableDisplay;
 }
 
 export interface CliRuntime {
@@ -119,12 +124,10 @@ export function markWorkStarted(rt: CliRuntime): void {
 }
 
 /** `node`: the version of `node` on PATH, which can differ from the runtime running tug. */
-export const localDoctorChecks: LocalDoctorCheck[] = [
-  {
-    name: 'node',
-    run: async ({ capture }) => ({
-      ok: true,
-      output: (await capture('node', ['--version'])).trim(),
-    }),
-  },
-];
+export const nodeDoctorCheck: LocalDoctorCheck = {
+  name: 'node',
+  run: async ({ capture }) => ({
+    ok: true,
+    output: (await capture('node', ['--version'])).trim(),
+  }),
+};

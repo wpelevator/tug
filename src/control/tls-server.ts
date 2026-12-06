@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import type https from 'node:https';
 import path from 'node:path';
-import type { ControlDoctorCheck } from '../doctor.ts';
+import type { ControlDoctorCheck } from './doctor.ts';
 import { namesKey, writeFileDurable } from '../pki.ts';
 import type { Pki, serverNames } from '../pki.ts';
 import { EXPIRY_WARN_DAYS, certificateExpiry } from './diagnostics.ts';
@@ -71,48 +71,46 @@ export async function ensureServerCredential(
 }
 
 /** `certificates`: the CA and control's server certificate are valid, with warnings ahead of expiry. */
-export const controlDoctorChecks: ControlDoctorCheck[] = [
-  {
-    name: 'certificates',
-    run: async ({ pki, dataDir }) => {
-      const nowMs = Date.now();
-      const ca = certificateExpiry(pki.caNotAfter, nowMs, EXPIRY_WARN_DAYS.ca);
-      const saved = JSON.parse(await fs.readFile(serverCredentialFile(dataDir), 'utf8'));
-      const server = certificateExpiry(
-        new Date(new crypto.X509Certificate(saved.cert).validTo),
-        nowMs,
-        EXPIRY_WARN_DAYS.server,
-      );
-      const problems = [
-        ...(ca.state === 'expired'
-          ? ['the control CA has expired; see the CA-loss recovery runbook']
-          : []),
-        ...(server.state === 'expired' ? ['the control server certificate has expired'] : []),
-      ];
-      const warnings = [
-        ...(ca.state === 'expiring'
-          ? [
-              `the control CA expires in ${ca.daysLeft} days; provision a new installation before then, since a CA cannot be rotated`,
-            ]
-          : []),
-        ...(server.state === 'expiring'
-          ? [`the server certificate expires in ${server.daysLeft} days and has not renewed`]
-          : []),
-        // An installation from before 5.0: it keeps working, and a new installation is how it moves to ML-DSA-65.
-        ...(pki.algorithm === 'ecdsa-p256'
-          ? [
-              'the control CA signs with ECDSA P-256, which a future quantum computer can forge; provision a new installation to sign with ML-DSA-65 (see docs/cryptography.md)',
-            ]
-          : []),
-      ];
-      return {
-        ok: problems.length === 0,
-        algorithm: pki.algorithm,
-        ca,
-        server,
-        ...(problems.length && { error: problems.join('; ') }),
-        ...(warnings.length && { warnings }),
-      };
-    },
+export const certificatesDoctorCheck: ControlDoctorCheck = {
+  name: 'certificates',
+  run: async ({ pki, dataDir }) => {
+    const nowMs = Date.now();
+    const ca = certificateExpiry(pki.caNotAfter, nowMs, EXPIRY_WARN_DAYS.ca);
+    const saved = JSON.parse(await fs.readFile(serverCredentialFile(dataDir), 'utf8'));
+    const server = certificateExpiry(
+      new Date(new crypto.X509Certificate(saved.cert).validTo),
+      nowMs,
+      EXPIRY_WARN_DAYS.server,
+    );
+    const problems = [
+      ...(ca.state === 'expired'
+        ? ['the control CA has expired; see the CA-loss recovery runbook']
+        : []),
+      ...(server.state === 'expired' ? ['the control server certificate has expired'] : []),
+    ];
+    const warnings = [
+      ...(ca.state === 'expiring'
+        ? [
+            `the control CA expires in ${ca.daysLeft} days; provision a new installation before then, since a CA cannot be rotated`,
+          ]
+        : []),
+      ...(server.state === 'expiring'
+        ? [`the server certificate expires in ${server.daysLeft} days and has not renewed`]
+        : []),
+      // An installation from before 5.0: it keeps working, and a new installation is how it moves to ML-DSA-65.
+      ...(pki.algorithm === 'ecdsa-p256'
+        ? [
+            'the control CA signs with ECDSA P-256, which a future quantum computer can forge; provision a new installation to sign with ML-DSA-65 (see docs/cryptography.md)',
+          ]
+        : []),
+    ];
+    return {
+      ok: problems.length === 0,
+      algorithm: pki.algorithm,
+      ca,
+      server,
+      ...(problems.length && { error: problems.join('; ') }),
+      ...(warnings.length && { warnings }),
+    };
   },
-];
+};

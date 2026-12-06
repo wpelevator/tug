@@ -5,8 +5,6 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
 import type { Readable, Writable } from 'node:stream';
-import type { ControlDoctorCheck, NodeDoctorCheck } from './doctor.ts';
-import { CHECK_OUTPUT_LIMIT } from './doctor.ts';
 
 /** Oldest Engine API the agent speaks (Docker 20.10+, which the nested daemons in the integration tests run). */
 export const API_VERSION = 'v1.41';
@@ -751,41 +749,13 @@ export class DockerEngine implements DockerApi {
   }
 }
 
-/** `docker`: control reaches the Docker daemon on its host. */
-export const controlDoctorChecks: ControlDoctorCheck[] = [
-  {
-    name: 'docker',
-    run: async ({ docker }) => ({ ok: true, output: (await docker.version()).Version }),
-  },
-];
-
 const MIN_API_VERSION = API_VERSION.replace(/^v/, '');
 /** The minor number of an Engine API version such as `1.41`; 0 when unparseable. */
 const apiMinor = (version: string | undefined): number => Number(version?.split('.')[1]) || 0;
 
-/** `docker.info` and `docker.version`: the agent reaches a Docker daemon whose Engine API it can use. */
-export const nodeDoctorChecks: NodeDoctorCheck[] = [
-  {
-    name: 'docker.info',
-    run: async ({ docker }) => ({
-      ok: true,
-      stdout: JSON.stringify(await docker.info(), null, 2).slice(-CHECK_OUTPUT_LIMIT),
-      stderr: '',
-    }),
-  },
-  {
-    name: 'docker.version',
-    run: async ({ docker }) => {
-      const version = await docker.version();
-      if (apiMinor(version.ApiVersion) < apiMinor(MIN_API_VERSION))
-        throw new Error(
-          `Docker Engine API ${version.ApiVersion} is older than the ${MIN_API_VERSION} the agent needs (Docker 20.10+)`,
-        );
-      return {
-        ok: true,
-        stdout: JSON.stringify(version, null, 2).slice(-CHECK_OUTPUT_LIMIT),
-        stderr: '',
-      };
-    },
-  },
-];
+/** Why a daemon reporting Engine API `version` is too old for tug, or undefined when it is new enough. */
+export function unsupportedEngineApi(version: string | undefined): string | undefined {
+  return apiMinor(version) < apiMinor(MIN_API_VERSION)
+    ? `Docker Engine API ${version} is older than the ${MIN_API_VERSION} the agent needs (Docker 20.10+)`
+    : undefined;
+}

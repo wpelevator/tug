@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { explainConnectionError, runDoctorChecks } from './doctor.ts';
-import type { ConnectionDoctorCheck, DoctorCheck, LocalDoctorContext } from './doctor.ts';
+import { runDoctorChecks } from './doctor.ts';
+import type { DoctorCheck } from './doctor.ts';
 
 type Result = { ok: boolean; detail?: string; error?: string };
 const failed = (error: unknown): Result => ({ ok: false, error: (error as Error).message });
@@ -65,31 +65,4 @@ test('runDoctorChecks starts concurrent checks together', async () => {
     'three 30 ms checks run concurrently finish in about the time of one',
   );
   assert.deepEqual(started, ['a', 'b', 'c'], 'every check started');
-});
-
-test('explainConnectionError returns the first explanation and rethrows an error no check explains', async () => {
-  const ctx: LocalDoctorContext = { capture: async () => '' };
-  const checks: ConnectionDoctorCheck[] = [
-    {
-      name: 'first',
-      explain: async (e) => ((e as Error).message === 'a' ? { ok: false, error: 'A' } : null),
-    },
-    { name: 'second', explain: async () => ({ ok: false, error: 'B' }) },
-  ];
-  assert.deepEqual(
-    await explainConnectionError(checks, new Error('a'), ctx),
-    { name: 'first', ok: false, error: 'A' },
-    'the first check that recognizes the error names the result',
-  );
-  assert.deepEqual(
-    await explainConnectionError(checks, new Error('z'), ctx),
-    { name: 'second', ok: false, error: 'B' },
-    'a check that declines passes the error to the next one',
-  );
-  const unexplained = new Error('connection refused');
-  await assert.rejects(
-    explainConnectionError(checks.slice(0, 1), unexplained, ctx),
-    (e) => e === unexplained,
-    'an error no check explains is rethrown unchanged, so the command fails with it',
-  );
 });

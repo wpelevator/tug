@@ -5,7 +5,13 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
-import { DockerEngine, DockerError, demux, splitImageRef } from './docker-api.ts';
+import {
+  DockerEngine,
+  DockerError,
+  demux,
+  splitImageRef,
+  unsupportedEngineApi,
+} from './docker-api.ts';
 import { until } from '../tests/wait.ts';
 
 async function daemon(handler: http.RequestListener) {
@@ -265,4 +271,19 @@ test('events fails when the daemon ends the stream or answers an error, so the c
   } finally {
     refused.close();
   }
+});
+
+test('unsupportedEngineApi accepts Engine API 1.41 and newer and names the minimum for an older daemon', () => {
+  assert.equal(unsupportedEngineApi('1.41'), undefined, 'the minimum Engine API is supported');
+  assert.equal(unsupportedEngineApi('1.47'), undefined, 'a newer Engine API is supported');
+  assert.equal(
+    unsupportedEngineApi('1.40'),
+    'Docker Engine API 1.40 is older than the 1.41 the agent needs (Docker 20.10+)',
+    'an older Engine API is refused with the version the agent needs',
+  );
+  assert.match(
+    unsupportedEngineApi(undefined) ?? '',
+    /older than the 1\.41/,
+    'a daemon that reports no Engine API version is refused',
+  );
 });

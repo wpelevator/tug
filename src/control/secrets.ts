@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import { ensureDir, exists } from '../files.ts';
 import path from 'node:path';
-import type { ControlDoctorCheck } from '../doctor.ts';
+import type { ControlDoctorCheck } from './doctor.ts';
 
 export async function loadOrCreateMasterKey(file: string): Promise<string> {
   await ensureDir(path.dirname(file));
@@ -33,6 +33,7 @@ export function decrypt(payload: string, masterKey: string): string {
 }
 
 /** `master_key`: whether control has the key that encrypts secrets at rest. */
-export const controlDoctorChecks: ControlDoctorCheck[] = [
-  { name: 'master_key', run: async (ctx) => ({ ok: true, configured: ctx.masterKeyConfigured }) },
-];
+export const masterKeyDoctorCheck: ControlDoctorCheck = {
+  name: 'master_key',
+  run: async (ctx) => ({ ok: true, configured: ctx.masterKeyConfigured }),
+};
