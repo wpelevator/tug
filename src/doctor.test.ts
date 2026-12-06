@@ -48,21 +48,26 @@ test('runDoctorChecks reports a check whose applies throws as failed rather than
   );
 });
 
-test('runDoctorChecks starts concurrent checks together', async () => {
-  const started: string[] = [];
-  const check = (name: string): DoctorCheck<object, Result> => ({
-    name,
-    run: async () => {
-      started.push(name);
-      await sleep(30);
-      return { ok: true };
-    },
-  });
-  const begin = Date.now();
-  await runDoctorChecks([check('a'), check('b'), check('c')], {}, failed, { concurrent: true });
-  assert.ok(
-    Date.now() - begin < 85,
-    'three 30 ms checks run concurrently finish in about the time of one',
-  );
-  assert.deepEqual(started, ['a', 'b', 'c'], 'every check started');
+test('runDoctorChecks starts concurrent checks together and sequential ones one at a time', async () => {
+  for (const concurrent of [true, false]) {
+    let started = 0;
+    let startedWhenFirstFinished = 0;
+    const check = (name: string): DoctorCheck<object, Result> => ({
+      name,
+      run: async () => {
+        started += 1;
+        await sleep(5);
+        startedWhenFirstFinished ||= started;
+        return { ok: true };
+      },
+    });
+    await runDoctorChecks([check('a'), check('b'), check('c')], {}, failed, { concurrent });
+    assert.equal(
+      startedWhenFirstFinished,
+      concurrent ? 3 : 1,
+      concurrent
+        ? 'concurrent checks have all started before the first one finishes'
+        : 'sequential checks start one at a time',
+    );
+  }
 });

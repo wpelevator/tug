@@ -30,6 +30,7 @@ import type { DockerApi } from './docker-api.ts';
 
 export const CADDY_CONTAINER = 'tug-caddy';
 export const DEFAULT_CADDY_IMAGE = 'caddy:2-alpine';
+const CADDY_ETC = '/etc/caddy';
 
 /** Whether this node runs ingress: control has sent it an ingress configuration, which lives under `stateDir/ingress`. */
 export async function isIngressNode(stateDir: string): Promise<boolean> {
@@ -38,7 +39,6 @@ export async function isIngressNode(stateDir: string): Promise<boolean> {
     () => false,
   );
 }
-const CADDY_ETC = '/etc/caddy';
 
 // ---- Control: endpoints and routes -------------------------------------------------------------
 

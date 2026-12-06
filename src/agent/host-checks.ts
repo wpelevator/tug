@@ -1,4 +1,4 @@
-import { unsupportedEngineApi } from '../docker-api.ts';
+import { MIN_ENGINE_API, supportsEngineApi } from '../docker-api.ts';
 import { collectResources, ownContainer } from '../host-resources.ts';
 import { CADDY_CONTAINER, isIngressNode } from '../ingress.ts';
 import { CHECK_OUTPUT_LIMIT } from './doctor.ts';
@@ -19,8 +19,10 @@ export const dockerVersionDoctorCheck: NodeDoctorCheck = {
   name: 'docker.version',
   run: async ({ docker }) => {
     const version = await docker.version();
-    const problem = unsupportedEngineApi(version.ApiVersion);
-    if (problem) throw new Error(problem);
+    if (!supportsEngineApi(version.ApiVersion))
+      throw new Error(
+        `Docker Engine API ${version.ApiVersion} is older than the ${MIN_ENGINE_API} the agent needs (Docker 20.10+)`,
+      );
     return {
       ok: true,
       stdout: JSON.stringify(version, null, 2).slice(-CHECK_OUTPUT_LIMIT),

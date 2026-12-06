@@ -8,45 +8,66 @@ import { connectionChecks, localChecks } from './cli/doctor-checks.ts';
 import { controlChecks } from './control/doctor-checks.ts';
 
 const SRC = path.dirname(fileURLToPath(import.meta.url));
-/** Each check type, the list that runs checks of that type and the file that holds the list. */
-const LISTS: Record<string, { list: readonly { name: string }[]; file: string }> = {
-  LocalDoctorCheck: { list: localChecks, file: 'src/cli/doctor-checks.ts' },
-  ConnectionDoctorCheck: { list: connectionChecks, file: 'src/cli/doctor-checks.ts' },
-  ControlDoctorCheck: { list: controlChecks, file: 'src/control/doctor-checks.ts' },
-  NodeDoctorCheck: { list: nodeChecks, file: 'src/agent/doctor-checks.ts' },
+/** The list that runs each kind of check, and the file that holds it. */
+const LISTS = {
+  local: { list: localChecks, file: 'src/cli/doctor-checks.ts' },
+  connection: { list: connectionChecks, file: 'src/cli/doctor-checks.ts' },
+  control: { list: controlChecks, file: 'src/control/doctor-checks.ts' },
+  node: { list: nodeChecks, file: 'src/agent/doctor-checks.ts' },
+} satisfies Record<string, { list: readonly object[]; file: string }>;
+const ROLE_KIND: Record<string, keyof typeof LISTS> = {
+  cli: 'local',
+  control: 'control',
+  agent: 'node',
 };
 
-/** Every exported doctor check in the source, by module, export name and check type. */
-function exportedChecks(): { file: string; exportName: string; type: string }[] {
-  const found: { file: string; exportName: string; type: string }[] = [];
+/**
+ * Every doctor check a role module exports, found by shape rather than by its type annotation: an object with a
+ * string `name` and a `run` function, or an `explain` function for a connection check. Only modules that mention a
+ * doctor check type are imported.
+ */
+async function exportedChecks(): Promise<
+  { file: string; exportName: string; kind: keyof typeof LISTS; check: { name: string } }[]
+> {
+  const found = [];
   for (const entry of fs.readdirSync(SRC, { recursive: true, encoding: 'utf8' })) {
-    if (!entry.endsWith('.ts') || entry.endsWith('.test.ts')) continue;
-    const text = fs.readFileSync(path.join(SRC, entry), 'utf8');
-    for (const match of text.matchAll(
-      /^export const (\w+): (LocalDoctorCheck|ConnectionDoctorCheck|ControlDoctorCheck|NodeDoctorCheck) =/gm,
-    ))
-      found.push({ file: entry, exportName: match[1]!, type: match[2]! });
+    const role = ROLE_KIND[entry.split(path.sep)[0]!];
+    if (!role || !entry.endsWith('.ts') || entry.endsWith('.test.ts')) continue;
+    if (!fs.readFileSync(path.join(SRC, entry), 'utf8').includes('DoctorCheck')) continue;
+    const mod = (await import(pathToFileURL(path.join(SRC, entry)).href)) as Record<
+      string,
+      unknown
+    >;
+    for (const [exportName, value] of Object.entries(mod)) {
+      const check = value as { name?: unknown; run?: unknown; explain?: unknown } | null;
+      if (typeof check !== 'object' || check === null || typeof check.name !== 'string') continue;
+      if (typeof check.explain === 'function')
+        found.push({
+          file: entry,
+          exportName,
+          kind: 'connection' as const,
+          check: check as { name: string },
+        });
+      else if (typeof check.run === 'function')
+        found.push({ file: entry, exportName, kind: role, check: check as { name: string } });
+    }
   }
   return found;
 }
 
-test('every exported doctor check is in the list that runs checks of its type', async () => {
-  const exported = exportedChecks();
-  for (const { file, exportName, type } of exported) {
-    const mod = (await import(pathToFileURL(path.join(SRC, file)).href)) as Record<
-      string,
-      { name: string }
-    >;
-    const { list, file: listFile } = LISTS[type]!;
+test('every exported doctor check is in the list that runs checks of its kind', async () => {
+  const exported = await exportedChecks();
+  for (const { file, exportName, kind, check } of exported) {
+    const { list, file: listFile } = LISTS[kind];
     assert.ok(
-      list.includes(mod[exportName]!),
-      `doctor runs ${exportName} (${mod[exportName]!.name}) from src/${file}: add it to ${listFile}`,
+      (list as readonly object[]).includes(check),
+      `doctor runs ${exportName} (${check.name}) from src/${file}: add it to ${listFile}`,
     );
   }
   assert.equal(
     exported.length,
     Object.values(LISTS).reduce((n, { list }) => n + list.length, 0),
-    'each listed check is exported under its declared type, so the scan above sees it',
+    'every listed check is exported from a role module, so the scan above sees it',
   );
 });
 
@@ -77,6 +98,6 @@ test('each side runs its checks in the documented report order with unique names
     ['docker.info', 'docker.version', 'ingress.caddy', 'ports.public', 'host.resources'],
     'node check order',
   );
-  for (const [type, { list }] of Object.entries(LISTS))
-    assert.equal(new Set(names(list)).size, list.length, `${type} names are unique`);
+  for (const [kind, { list }] of Object.entries(LISTS))
+    assert.equal(new Set(names(list)).size, list.length, `${kind} check names are unique`);
 });

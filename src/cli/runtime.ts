@@ -4,7 +4,6 @@ import path from 'node:path';
 import { format } from 'node:util';
 import type { Readable, Writable } from 'node:stream';
 import type { ResolvedCliConfig } from './config.ts';
-import type { LocalDoctorCheck } from './doctor.ts';
 
 // The CLI's boundary with the process it runs in. Everything in src/cli that would otherwise read `process.env`,
 // `process.cwd()`, `process.stdin/stdout/stderr`, `console`, a process signal or `process.exitCode` receives a
@@ -26,16 +25,16 @@ export interface CliOutput extends Writable {
   columns?: number;
 }
 
-/**
- * What one run of the CLI remembers. It lives on the runtime, so two runs never share it and nothing needs resetting
- * between them.
- */
 /** What a prompt needs from a live display it writes over: `createProgress` in `progress.ts` returns one. */
 export interface PausableDisplay {
   suspend(): void;
   resume(): void;
 }
 
+/**
+ * What one run of the CLI remembers. It lives on the runtime, so two runs never share it and nothing needs resetting
+ * between them.
+ */
 export interface CliState {
   /** `--verbose` or `TUG_VERBOSE=1`: stream the output of quiet steps. */
   verbose: boolean;
@@ -122,12 +121,3 @@ export function resolvePath(rt: CliRuntime, file: string): string {
 export function markWorkStarted(rt: CliRuntime): void {
   rt.state.workStarted = true;
 }
-
-/** `node`: the version of `node` on PATH, which can differ from the runtime running tug. */
-export const nodeDoctorCheck: LocalDoctorCheck = {
-  name: 'node',
-  run: async ({ capture }) => ({
-    ok: true,
-    output: (await capture('node', ['--version'])).trim(),
-  }),
-};

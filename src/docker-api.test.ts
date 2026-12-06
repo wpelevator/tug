@@ -10,7 +10,8 @@ import {
   DockerError,
   demux,
   splitImageRef,
-  unsupportedEngineApi,
+  MIN_ENGINE_API,
+  supportsEngineApi,
 } from './docker-api.ts';
 import { until } from '../tests/wait.ts';
 
@@ -273,17 +274,14 @@ test('events fails when the daemon ends the stream or answers an error, so the c
   }
 });
 
-test('unsupportedEngineApi accepts Engine API 1.41 and newer and names the minimum for an older daemon', () => {
-  assert.equal(unsupportedEngineApi('1.41'), undefined, 'the minimum Engine API is supported');
-  assert.equal(unsupportedEngineApi('1.47'), undefined, 'a newer Engine API is supported');
+test('supportsEngineApi accepts Engine API 1.41 and newer and refuses older or unreported versions', () => {
+  assert.equal(MIN_ENGINE_API, '1.41', 'the client speaks Engine API 1.41 and newer');
+  assert.equal(supportsEngineApi('1.41'), true, 'the minimum Engine API is supported');
+  assert.equal(supportsEngineApi('1.47'), true, 'a newer Engine API is supported');
+  assert.equal(supportsEngineApi('1.40'), false, 'an older Engine API is not supported');
   assert.equal(
-    unsupportedEngineApi('1.40'),
-    'Docker Engine API 1.40 is older than the 1.41 the agent needs (Docker 20.10+)',
-    'an older Engine API is refused with the version the agent needs',
-  );
-  assert.match(
-    unsupportedEngineApi(undefined) ?? '',
-    /older than the 1\.41/,
-    'a daemon that reports no Engine API version is refused',
+    supportsEngineApi(undefined),
+    false,
+    'a daemon that reports no version is not supported',
   );
 });

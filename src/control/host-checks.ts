@@ -30,3 +30,9 @@ export const resourcesDoctorCheck: ControlDoctorCheck = {
     };
   },
 };
+
+/** `master_key`: whether control has the key that encrypts secrets at rest. */
+export const masterKeyDoctorCheck: ControlDoctorCheck = {
+  name: 'master_key',
+  run: async (ctx) => ({ ok: true, configured: ctx.masterKeyConfigured }),
+};

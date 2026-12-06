@@ -1,6 +1,5 @@
-import { dockerDoctorCheck } from './build.ts';
 import type { ConnectionDoctorCheck, LocalDoctorCheck } from './doctor.ts';
-import { nodeDoctorCheck } from './runtime.ts';
+import { dockerDoctorCheck, nodeDoctorCheck } from './host-checks.ts';
 import {
   controlConnectionDoctorCheck,
   controlServerCertDoctorCheck,
