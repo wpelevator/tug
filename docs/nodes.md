@@ -72,7 +72,7 @@ A 1 GB VPS is enough for one site (a database and WordPress together use a few h
 
 ## Certificates, renewal and recovery
 
-Node certificates last 90 days. The agent renews at two thirds of the lifetime plus up to ten percent random jitter. It sends a CSR for its existing key to `POST /agent/v1/renew`, saves the new certificate durably, then swaps its HTTP client and reconnects the stream. If renewal fails, it keeps working on the old certificate until that expires. Authorization follows the key, so old certificates stay valid until they expire and routine renewal closes no connection. Control enforces a minimum interval between renewals per node (`TUG_RENEW_MIN_INTERVAL_MS`, default one hour).
+Node certificates are ECDSA P-256 and last 90 days. The agent's connection to control uses hybrid post-quantum key exchange, so recorded agent traffic, including the secrets it receives, stays secret ([Cryptography](cryptography.md#key-exchange)). The agent renews at two thirds of the lifetime plus up to ten percent random jitter. It sends a CSR for its existing key to `POST /agent/v1/renew`, saves the new certificate durably, then swaps its HTTP client and reconnects the stream. If renewal fails, it keeps working on the old certificate until that expires. Authorization follows the key, so old certificates stay valid until they expire and routine renewal closes no connection. Control enforces a minimum interval between renewals per node (`TUG_RENEW_MIN_INTERVAL_MS`, default one hour).
 
 | Situation | Command |
 | --- | --- |

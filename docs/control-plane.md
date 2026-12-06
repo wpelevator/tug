@@ -59,9 +59,22 @@ Control listens on one TLS 1.3 port that requires a client certificate from ever
 | Server certificate | SANs are the control name, the host of `TUG_CONTROL_URL` (required: a credential-free `https://` origin including the published port, which is the default address written into credentials) and optional `TUG_EXTRA_SANS` (comma-separated DNS names and IPs). It lasts 90 days, is renewed at two thirds of its lifetime while running, and the TLS context reloads without a restart. Control warns when the CA nears expiry |
 | Profiles | Control assigns every certificate. It verifies CSR signatures and P-256 keys and never copies requester-supplied subjects, SANs, validity or extensions. Leaves are `CA=false` with one assigned identity URI, back-dated five minutes and capped by the CA's validity |
 | Connections | Chain validation rejects missing or foreign certificates during the handshake, before any HTTP is parsed. TLS session resumption is disabled and any reused session is closed, so every connection presents its certificate. A post-handshake gate then checks the database, and every request and WebSocket upgrade checks it again. Disable, replace, remove, revoke, root recovery and certificate expiry close the affected sockets: API-originated changes immediately, host-side changes within a second |
+| Key exchange | TLS 1.3 with hybrid post-quantum key exchange: control and clients leave the group to OpenSSL 3.5, which offers and prefers X25519MLKEM768 (X25519 combined with ML-KEM-768), so recorded traffic stays secret unless both are broken. The CLI needs Node 24.19 or newer and the image runs Node 24. Control still accepts classical X25519 or P-256 from an older runtime, and `tug doctor` reports the group each machine negotiates ([Cryptography](cryptography.md#key-exchange)) |
 | Clients | The CLI and agent pin the credential's CA and verify the derived control name. `--control-url` and `--agent-control-url` change only the TCP connect target (for example `127.0.0.1:18082` through an SSH tunnel), and the credential's stored URL is the default. Moving control to a new IP or DNS name invalidates no credential |
 
 **Deployment boundaries.** TCP passthrough works. TLS termination ahead of control breaks the client certificate, and TLS interception fails certificate validation. Browsers need explicit CA trust and an imported client credential, and browser setup is out of scope. Control's mutual TLS does not encrypt workload traffic between nodes, which uses your network ([Networking](networking.md#bring-your-own-network)).
+
+### Post-quantum rules for the control protocol
+
+The December 2026 guidance from the NSA, the UK NCSC, eight technology companies and the cryptographers who reviewed Anthropic's lattice research agrees on four points: migrate to post-quantum cryptography now, combine schemes built on different mathematics, use the highest security level an application supports, and make each algorithm replaceable. Connections between control, nodes and operators keep these rules:
+
+| Rule | How it holds |
+| --- | --- |
+| Key exchange stays hybrid | tug sets no `ecdhCurve`, so OpenSSL 3.5 negotiates X25519MLKEM768. A group list that leaves it out, or a runtime without OpenSSL 3.5, falls back to classical key exchange that can be recorded now and decrypted later. A PKI test in `src/pki.test.ts` fails if tug's TLS options stop negotiating the hybrid group, and `tug doctor` fails a classical group |
+| Refusing classical key exchange waits for a major | It changes which clients and agents can connect, which is a wire-protocol change ([What 1.0 freezes](releases.md#what-10-freezes)) |
+| Signature algorithms change by CA rotation, never in place | Certificates are ECDSA P-256. A new algorithm arrives with a new CA that clients and agents trust before control presents it, so every client that can connect keeps verifying control. The measured options and the plan are in [Post-quantum signatures](post-quantum-signatures.md) |
+| Identity does not depend on the algorithm | Control authorizes a principal by the SHA-256 of its public key and assigns every certificate profile itself, so a new key type keeps the authorization model |
+| The highest available level | tug's clients and control negotiate AES-256-GCM sessions, integrity digests (images, key hashes) are SHA-256, and the planned certificates are ML-DSA-87 |
 
 ### Backups and authorization history
 
