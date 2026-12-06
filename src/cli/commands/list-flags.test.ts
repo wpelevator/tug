@@ -70,6 +70,7 @@ test('every flag that takes several values accepts a comma-separated list', () =
   assert.deepEqual(
     [...new Set(multi.map(({ option }) => option.long))].sort(),
     [
+      '--bind',
       '--env',
       '--extra-san',
       '--hold',

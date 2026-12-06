@@ -154,6 +154,11 @@ test('control upgrade keeps the running bindings, URL and extra names and tags t
       'both effective loopback bindings survive the upgrade',
     );
     assert.doesNotMatch(runLine, /-p 9443:8443/, 'the upgrade does not add a wildcard binding');
+    assert.doesNotMatch(
+      result.stderr,
+      /published on every interface/,
+      'a control bound to chosen addresses gets no all-interfaces note',
+    );
     assert.match(
       runLine,
       /-e TUG_CONTROL_URL=https:\/\/control\.test:9443/,
@@ -173,6 +178,22 @@ test('control upgrade keeps the running bindings, URL and extra names and tags t
       result.stderr,
       /1\.2\.0 -> ghcr\.io\/wpelevator\/tug:9\.9\.9/,
       'the plan should show the image change',
+    );
+  });
+});
+
+test('the control upgrade plan notes a control published on every interface and keeps it so', async () => {
+  await withHost(async ({ upgrade, calls }) => {
+    const result = await upgrade('--to', '9.9.9', '--yes');
+    assert.equal(result.code, 0, `the upgrade should succeed: ${result.stderr}`);
+    assert.match(
+      result.stderr,
+      /published on every interface; `tug control setup --bind <address>` limits it/,
+      'the plan should say that control listens on every interface and how to narrow it',
+    );
+    assert.ok(
+      (await calls()).some((l) => l.startsWith('run -d') && l.includes('-p 9443:8443 ')),
+      'an upgrade never changes the binding, not even a wildcard one',
     );
   });
 });
@@ -392,6 +413,17 @@ test('tug upgrade needs controlSsh before it touches anything', async () => {
 
 test('control setup over an existing control says which of its settings the run changes', async () => {
   await withHost(async ({ dir }) => {
+    // The fake ssh runs the address probe locally: give it a host with one private address that control.test names.
+    await fs.writeFile(
+      path.join(dir, 'bin', 'ip'),
+      "#!/bin/sh\necho '2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0'\n",
+      { mode: 0o755 },
+    );
+    await fs.writeFile(
+      path.join(dir, 'bin', 'getent'),
+      '#!/bin/sh\necho "10.0.0.5        STREAM $2"\n',
+      { mode: 0o755 },
+    );
     const setup = (...args: string[]) =>
       execCli(
         [
@@ -421,9 +453,18 @@ test('control setup over an existing control says which of its settings the run 
     const changed = await setup('--control-url', 'https://control.test:9443');
     assert.match(
       changed,
-      /already installed on ops@control\.test.*bindings 9443:8443 -> 8443:8443.*extra names \[a\.example\.com, 10\.0\.0\.5\] -> \[\].*tug control upgrade/s,
-      'setup should name the port and extra names that a rerun without flags would reset',
+      /already installed on ops@control\.test.*bindings 9443:8443 -> 10\.0\.0\.5:8443:8443.*extra names \[a\.example\.com, 10\.0\.0\.5\] -> \[\].*tug control upgrade/s,
+      'setup should name the binding and extra names a rerun changes; an all-interfaces binding narrows to the URL address',
     );
+    assert.match(
+      changed,
+      /mTLS port: +10\.0\.0\.5:8443:8443 \(private\), the control URL's address on ops@control\.test/,
+      'the plan should name the bound address, that it is private, and why it was chosen',
+    );
+    // From here the running control is bound to its private address, as setup leaves it.
+    const bound = JSON.parse(containerJson);
+    bound[0].HostConfig.PortBindings = { '8443/tcp': [{ HostIp: '10.0.0.5', HostPort: '9443' }] };
+    await fs.writeFile(path.join(dir, 'tug-control-control-1.json'), JSON.stringify(bound));
     const same = await setup(
       '--port',
       '9443',
@@ -436,6 +477,31 @@ test('control setup over an existing control says which of its settings the run 
       same,
       /already installed/,
       'a rerun with the same settings needs no warning',
+    );
+    assert.match(
+      same,
+      /mTLS port: +10\.0\.0\.5:9443:8443 \(private\), kept from the running control/,
+      'a rerun without --bind keeps the address the running control is bound to',
+    );
+    const widened = await setup(
+      '--port',
+      '9443',
+      '--extra-san',
+      'a.example.com,10.0.0.5',
+      '--control-url',
+      'https://control.test:9443',
+      '--bind',
+      '0.0.0.0',
+    );
+    assert.match(
+      widened,
+      /bindings 10\.0\.0\.5:9443:8443 -> 0\.0\.0\.0:9443:8443/,
+      'an explicit --bind replaces the kept binding, and the note says so',
+    );
+    assert.match(
+      widened,
+      /control will be reachable on 0\.0\.0\.0:9443:8443 from anywhere/,
+      'publishing on every interface is called out before the plan',
     );
   });
 });

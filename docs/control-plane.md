@@ -11,6 +11,7 @@ tug control setup root@control.example.com
 | I want to | Go to |
 | --- | --- |
 | Install control | [Install over SSH](#install-over-ssh) |
+| Keep control off the internet | [Where control listens](#where-control-listens) |
 | Import a credential from elsewhere | [Credentials](#credentials-and-tug-init) |
 | Understand certificates and trust | [Authentication and PKI](#authentication-and-pki) |
 | Free disk used by build archives | [Image delivery](#image-delivery-without-a-registry) |
@@ -22,12 +23,12 @@ tug control setup root@control.example.com
 
 ## Install over SSH
 
-`control setup` runs SSH preflight checks on the host: Docker, at least 2048 MB free under Docker's data root, and the mTLS port free. It then starts the `control` container with `docker run` from `src/templates/control-install.sh` (no Compose plugin is needed), publishing one port (default `8443`) and mounting the `tug-control` volume.
+`control setup` runs SSH preflight checks on the host: Docker, at least 2048 MB free under Docker's data root, and the mTLS port free on the address control will listen on. It then starts the `control` container with `docker run` from `src/templates/control-install.sh` (no Compose plugin is needed), publishing one port (default `8443`) on the addresses chosen in [Where control listens](#where-control-listens) and mounting the `tug-control` volume.
 
 | Topic | Behavior |
 | --- | --- |
 | Address clients use | `controlUrl` in the CLI config file (including any overlay), else the SSH target's host plus the published port (`https://control.example.com:8443`), which `control setup` prints. Pass `--control-url` or set `TUG_CONTROL_URL` to override, for example when you install through an SSH alias or a private address but clients reach control elsewhere. The credential URL is never an installation address. A configured URL keeps its public port even when `--port` publishes a different Docker host port. It is only an address, because clients verify the generated control name, not this URL |
-| Running it again | Recreates the container on the same volume with only the flags you pass, so a port or extra name you leave out resets to its default. Upgrade with [`tug control upgrade`](upgrades.md) instead. Setup prints a note when its flags would change the settings of a control already there. On an install made before control stopped using Compose, it also removes the Compose file and network. It accepts the port when the existing `tug-control-control-1` container holds it and fails when anything else does |
+| Running it again | Recreates the container on the same volume with only the flags you pass, so a port or extra name you leave out resets to its default. The listen address is kept unless you pass `--bind` or change the control URL's host. Upgrade with [`tug control upgrade`](upgrades.md) instead. Setup prints a note when its flags would change the settings of a control already there. On an install made before control stopped using Compose, it also removes the Compose file and network. It accepts the port when the existing `tug-control-control-1` container holds it and fails when anything else does |
 | Docker | `--install-docker` installs Docker Engine first on a supported Debian, Ubuntu, Fedora or RHEL-compatible host |
 | Root credential | Issued with `docker exec ... control issue-credential --name root --role admin` over SSH. It never lands in container logs or a permanent file on control. `--credential-out <file>` writes an extra copy, and `--no-import` skips the import. Upgrading or running setup again preserves credentials and never reissues root |
 | Lost root | `tug control setup <ssh-target> --control-url https://control.example.com:8443 --recover-root` replaces only root's key without the API, closes its sessions within a second and audits the recovery. Other admins are unaffected |
@@ -35,6 +36,47 @@ tug control setup root@control.example.com
 | New release | A release publishes the npm package a few minutes before its container image. A freshly updated CLI fails `tug setup` and `tug node add` before touching the host, with a message that the image is not published yet. Retry shortly, or pass `--image ghcr.io/wpelevator/tug:latest` |
 
 Built images travel as compressed archives over the authenticated control connection. Published `image:` services pull directly from their upstream registry by the digest control resolved before the deployment was published.
+
+### Where control listens
+
+Control publishes its port on chosen addresses, never on every interface unless you ask. With a private control URL, control is reachable only from that private network:
+
+```sh
+tug setup root@control.example.com --control-url https://10.110.0.3:8443
+```
+
+The plan shows the address and why setup chose it:
+
+```text
+  mTLS port:   10.110.0.3:8443:8443 (private), the control URL's address on root@control.example.com
+```
+
+Setup picks the first rule that applies:
+
+| Rule | Listens on |
+| --- | --- |
+| `--bind <address>` (repeatable, comma-separated), else `controlBind` in the config file | Those addresses. A specific address must be on one of the host's interfaces or loopback. `--bind 0.0.0.0` (or `::`) publishes on every interface |
+| A rerun over a control bound to chosen addresses, with the control URL's host unchanged | The same addresses. Only the host port follows `--port` |
+| The control URL's host is one of the host's global addresses (an IP, or a name that resolves to one on the control host) | That address. A public one is still public, and setup prints a note that says so |
+| None of the above: NAT, an elastic or floating IP, a load balancer, or an SSH tunnel's local end | In a terminal, a menu of the host's addresses, private first, with every interface as the last entry. Without a terminal, setup stops before changing anything and names `--bind` |
+
+A control published on every interface by an earlier setup is re-derived by these rules on the next setup run, and `tug control upgrade` keeps it as it is and notes it in the plan.
+
+Agents and operators need a route to the address control listens on:
+
+| Who | How they reach a private control |
+| --- | --- |
+| Agents | `tug node add ... --agent-control-url https://10.110.0.3:8443`, or `TUG_CONTROL_URL` on an [enrolled](nodes.md#self-service-enrollment-node-enroll) agent. An agent on the control host itself also reaches a control bound to `127.0.0.1`, because it uses host networking |
+| Operators | A VPN that routes the private network, or an SSH tunnel: `ssh -L 18082:10.110.0.3:8443 root@control.example.com`, then `tug --control-url https://127.0.0.1:18082 status`. Put `controlUrl` in the git-ignored `tug.local.yml` to make it the default |
+| CI | Join the runner to the network first (a VPN step), or run a self-hosted runner inside it, then set `TUG_CONTROL_URL` |
+
+Clients verify control by its control name, so any of these addresses works without a new certificate.
+
+Limits:
+
+- Behind 1:1 NAT (AWS, GCP), traffic to the public IP arrives on the private address, so binding the private address does not hide control. Close the port in the security group or provider firewall.
+- A VPN address (Tailscale, WireGuard) must exist when Docker starts the container. If the VPN comes up after Docker at boot, the container fails to start with `cannot assign requested address`, and `tug control restart` starts it once the VPN is up. Order the VPN before Docker with systemd, or bind a VPC address.
+- A host firewall such as ufw does not filter published Docker ports. The provider firewall does.
 
 ### Credentials and `tug init`
 

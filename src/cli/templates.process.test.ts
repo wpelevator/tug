@@ -16,6 +16,10 @@ const execFileAsync = promisify(execFile);
 // Install template variables are upper-case ({{CONTROL_URL}}); Go-template braces such as {{end}} in docker --format strings are not.
 const unrenderedVariable = /\{\{[A-Z][A-Z0-9_]*\}\}/;
 
+// The control host's answer to the address probe: one private address, which every name resolves to.
+const DEFAULT_PROBE =
+  '#tug-addresses\\n2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global eth0\\n#tug-resolved\\n10.0.0.5\\n';
+
 // A stub `ssh` that records its arguments (the rendered install script is the last one).
 async function stubSsh(dir: string) {
   const bin = path.join(dir, 'bin');
@@ -25,7 +29,7 @@ async function stubSsh(dir: string) {
   await fs.writeFile(
     path.join(bin, 'ssh'),
     `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done >> "${log}"\nprintf '\\n--END--\\n' >> "${log}"\ncase "$*" in\n  *"agent identity"*) cat "$TUG_STUB_CSR" ;;\n  *issue-credential*) cat "$TUG_STUB_CREDENTIAL" ;;
-  *"cat /data/pki/ca.crt"*) cat "\${TUG_STUB_PERSISTED_CA:-/dev/null}" ;;\n  */etc/tug/agent.env*) printf '%s' "\${TUG_STUB_LEGACY_URL:-}" ;;\nesac\n`,
+  *"cat /data/pki/ca.crt"*) cat "\${TUG_STUB_PERSISTED_CA:-/dev/null}" ;;\n  *"#tug-addresses"*) printf '%b' "\${TUG_STUB_PROBE:-${DEFAULT_PROBE}}" ;;\n  */etc/tug/agent.env*) printf '%s' "\${TUG_STUB_LEGACY_URL:-}" ;;\nesac\n`,
     { mode: 0o755 },
   );
   return { bin, log };
@@ -138,6 +142,111 @@ test('control setup uses config controlUrl, with overlay, environment and flag o
   }
 });
 
+test('control setup binds a chosen address and never falls back to every interface', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-control-bind-'));
+  const ssh = await stubSsh(dir);
+  const credential = path.join(dir, 'stub.credential.json');
+  const stubCred = await writeCredentialFile(credential, 'https://credential.test:8443');
+  const config = path.join(dir, 'tug.yml');
+  // A NAT host: the public URL is not on any interface, which carry only a private and a Docker address.
+  const natProbe =
+    '#tug-addresses\\n2: eth0    inet 172.31.5.9/20 scope global eth0\\n3: docker0    inet 172.17.0.1/16 scope global docker0\\n#tug-resolved\\n';
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    PATH: `${ssh.bin}${path.delimiter}${process.env.PATH}`,
+    TUG_CREDENTIAL: '',
+    TUG_CREDENTIAL_FILE: credential,
+    TUG_STUB_CREDENTIAL: credential,
+    TUG_STUB_PERSISTED_CA: stubCred.ca,
+    TUG_STUB_PROBE: natProbe,
+    TUG_CONFIG: config,
+  };
+  delete env.TUG_CONTROL_URL;
+  const setup = async (...args: string[]) => {
+    await fs.rm(ssh.log, { force: true });
+    const run = await execFileAsync(
+      process.execPath,
+      [
+        cliEntry,
+        'control',
+        'setup',
+        'root@control.test',
+        '--control-url',
+        'https://198.51.100.20:8443',
+        '--credential-out',
+        path.join(dir, 'root.out.json'),
+        '--no-import',
+        ...args,
+      ],
+      { env, cwd: dir },
+    ).then(
+      (r) => ({ ok: true, stderr: r.stderr }),
+      (e: { stderr: string }) => ({ ok: false, stderr: e.stderr }),
+    );
+    const log = await fs.readFile(ssh.log, 'utf8').catch(() => '');
+    return { ...run, run: log.split('\n').find((l) => l.startsWith('docker run -d')) ?? '' };
+  };
+  try {
+    await fs.writeFile(config, '{}\n');
+    const unresolved = await setup();
+    assert.equal(unresolved.ok, false, 'without a terminal setup must not guess an address');
+    assert.match(
+      unresolved.stderr,
+      /198\.51\.100\.20 is not on any of its interfaces; it has 172\.31\.5\.9 \(eth0, private\).*--bind 172\.31\.5\.9.*--bind 0\.0\.0\.0/s,
+      'the failure lists the host addresses, suggests the private one, and names the public opt-in',
+    );
+    assert.doesNotMatch(unresolved.stderr, /docker0/, 'Docker bridge addresses are never offered');
+    assert.equal(unresolved.run, '', 'nothing is installed when no address could be chosen');
+
+    const chosen = await setup('--bind', '172.31.5.9');
+    assert.equal(chosen.ok, true, `an explicit private address installs: ${chosen.stderr}`);
+    assert.match(
+      chosen.run,
+      / -p '172\.31\.5\.9:8443:8443' /,
+      'the container publishes the port on the --bind address only',
+    );
+    assert.doesNotMatch(chosen.stderr, /reachable on/, 'a private binding gets no exposure note');
+
+    const everywhere = await setup('--bind', '0.0.0.0');
+    assert.match(
+      everywhere.run,
+      / -p '0\.0\.0\.0:8443:8443' /,
+      '0.0.0.0 publishes on every interface',
+    );
+    assert.match(
+      everywhere.stderr,
+      /control will be reachable on 0\.0\.0\.0:8443:8443 from anywhere/,
+      'publishing on every interface is called out',
+    );
+
+    const foreign = await setup('--bind', '10.9.9.9');
+    assert.equal(foreign.ok, false, 'an address the host does not have is refused');
+    assert.match(
+      foreign.stderr,
+      /--bind 10\.9\.9\.9 is not an address of the control host \(it has 172\.31\.5\.9\)/,
+      'the refusal names the addresses the host has',
+    );
+    assert.equal(foreign.run, '', 'a refused --bind installs nothing');
+
+    await fs.writeFile(config, 'controlBind: 172.31.5.9\n');
+    const configured = await setup();
+    assert.match(
+      configured.run,
+      / -p '172\.31\.5\.9:8443:8443' /,
+      'controlBind in the config is the default for --bind',
+    );
+    assert.match(
+      configured.stderr,
+      /controlBind in the config file/,
+      'the plan says the binding came from the config',
+    );
+    const flagWins = await setup('--bind', '0.0.0.0');
+    assert.match(flagWins.run, / -p '0\.0\.0\.0:8443:8443' /, '--bind wins over controlBind');
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('install commands render the shipped templates (src in dev, dist in the image)', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-cli-tpl-'));
   const control = await startMtlsControl(path.join(dir, 'data'));
@@ -200,8 +309,8 @@ test('install commands render the shipped templates (src in dev, dist in the ima
     );
     assert.match(
       script,
-      /-p 9099:8443 /,
-      'the control container publishes the requested host port on its mTLS port',
+      /-p '10\.0\.0\.5:9099:8443' /,
+      'control publishes the requested host port only on the address the control URL names on the host',
     );
     assert.match(
       script,

@@ -5,6 +5,9 @@
 controlUrl: https://control.example.com
 # SSH target of the control host: the default for `tug control upgrade` and `tug upgrade`.
 controlSsh: root@203.0.113.5
+# Where control setup publishes the mTLS port (--bind): a private address of the control host. Unset, setup binds the
+# control URL's address when the host has it. 0.0.0.0 publishes on every interface.
+# controlBind: 10.0.0.5
 project: site
 
 # Defaults for `tug deploy` (`--file`, `--build-local`, `--no-wait`) and `tug rollback` (`--no-wait`).

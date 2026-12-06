@@ -13,6 +13,9 @@ import {
 } from '../install.ts';
 import { LIST_ADDRESSES_COMMAND, parseAddressCandidates, sortCandidates } from '../onboarding.ts';
 import type { AddressCandidate } from '../onboarding.ts';
+import type { ControlBinding } from '../upgrade.ts';
+import { hostProbeScript, parseHostProbe, urlHost } from '../control-bind.ts';
+import type { HostProbe } from '../control-bind.ts';
 import { runStep, sshHostKeyHint, STAGE_MARKER } from '../process.ts';
 import type { StepProgress } from '../process.ts';
 import { runCapture, templatesDir } from './context.ts';
@@ -23,13 +26,14 @@ export async function preflightRemote(
   target: string,
   {
     controlUrl,
-    ports = [],
+    controlBindings = [],
     ingressPorts = [],
     minDiskMb = 1024,
     progress,
   }: {
     controlUrl?: string;
-    ports?: number[];
+    /** Where control will publish its mTLS port: free on that address, or held by the control container. */
+    controlBindings?: ControlBinding[];
     /** Ports an ingress node's Caddy binds (80 and 443): free, or held by tug's own Caddy or control. */
     ingressPorts?: number[];
     minDiskMb?: number;
@@ -48,11 +52,12 @@ export async function preflightRemote(
       `Free at least ${minDiskMb}MB on the filesystem backing Docker's data root (usually /var/lib/docker), where the agent and control keep their state.`,
     ],
   ];
-  for (const port of ports) {
+  for (const { port, hostIp } of controlBindings) {
+    const where = hostIp ? `${hostIp}:${port}` : String(port);
     checks.push([
-      `port.${port}.free`,
-      controlPortCheck(port),
-      `Port ${port} is already in use on the target host by something other than the Tug control container; stop the conflicting service or choose another port.`,
+      `port.${where}.free`,
+      controlPortCheck(port, hostIp),
+      `Port ${where} is already in use on the target host by something other than the Tug control container; stop the conflicting service or choose another port.`,
     ]);
   }
   for (const port of ingressPorts) {
@@ -225,4 +230,12 @@ export function teardownScript(deleteData: boolean): string {
       : []),
     'echo "node host cleaned"',
   ].join('\n');
+}
+
+/** The control host's addresses and what the control URL's host resolves to there; empty lists when it cannot say. */
+export function probeControlHost(rt: CliRuntime, target: string, controlUrl: string): HostProbe {
+  const result = probe(rt, target, hostProbeScript(urlHost(controlUrl)));
+  return result.status === 0
+    ? parseHostProbe(String(result.stdout))
+    : { addresses: [], resolved: [] };
 }

@@ -21,7 +21,19 @@ import {
   rollbackTagScript,
   stopControlScript,
 } from '../upgrade.ts';
-import type { ControlInstall } from '../upgrade.ts';
+import type { ControlBinding, ControlInstall } from '../upgrade.ts';
+import {
+  ALL_INTERFACES_LABEL,
+  candidateLabel,
+  chooseControlBindings,
+  describeBindings,
+  isPublicBinding,
+  noBindingMessage,
+  urlHost,
+} from '../control-bind.ts';
+import type { BindingInput } from '../control-bind.ts';
+import { terminalPicker } from '../pick.ts';
+import { isPort } from '../../node-address.ts';
 import { defaultImage, resolveImage } from '../../images/image.ts';
 import { decodeCredential, fingerprintPem, writeFileDurable } from '../../pki.ts';
 import { loadTemplate } from '../load-template.ts';
@@ -45,6 +57,7 @@ import {
   bootstrapDocker,
   hostHasDocker,
   preflightRemote,
+  probeControlHost,
   transferTugImage,
 } from './host.ts';
 import { importCredential } from './init.ts';
@@ -84,6 +97,7 @@ interface ControlBackupListing {
 interface SetupOpts extends InstallOpts {
   extraSan: string[];
   port: string;
+  bind: string[];
   credentialOut?: string;
   import: boolean;
   recoverRoot?: boolean;
@@ -113,22 +127,66 @@ async function installControlContainer(
   await runStep(rt, 'ssh', ['--', sshTarget, remote], { progress });
 }
 
-/** Running `control setup` over an existing control rebuilds it from this run's flags alone; say what that changes. */
-async function warnWhenSetupChangesInstall(
+/** The control `control setup` would replace, or undefined when there is none it created. */
+async function readExistingControl(
   rt: CliRuntime,
   sshTarget: string,
-  plan: { controlUrl: string; port: number; extraSans: string[] },
-): Promise<void> {
-  let existing: ControlInstall;
+): Promise<ControlInstall | undefined> {
   try {
-    existing = parseControlInspect(
+    return parseControlInspect(
       await runCapture(rt, 'ssh', ['--', sshTarget, inspectControlScript]),
     );
-  } catch {
-    return; // nothing installed yet (or not by setup): there is nothing to compare
+  } catch (e) {
+    if (e instanceof SshHostKeyError) throw e;
+    return undefined;
   }
+}
+
+/**
+ * Where control publishes its port: `--bind` or `controlBind`, the binding of the control already there, or the
+ * control URL's address on the host. When none applies a terminal chooses from the host's addresses (never defaulting
+ * to every interface); without one, setup stops before changing anything.
+ */
+async function resolveControlBindings(
+  rt: CliRuntime,
+  sshTarget: string,
+  input: Omit<BindingInput, 'probe'> & { explicitSource: string },
+  interactive: boolean,
+): Promise<{ bindings: ControlBinding[]; source: string; public: boolean }> {
+  const probe = probeControlHost(rt, sshTarget, input.controlUrl);
+  const choice = chooseControlBindings({ ...input, probe });
+  if (choice.kind === 'chosen')
+    return {
+      bindings: choice.bindings,
+      public: choice.public,
+      source: {
+        bind: input.explicitSource,
+        kept: 'kept from the running control',
+        url: `the control URL's address on ${sshTarget}`,
+      }[choice.source],
+    };
+  if (!interactive) throw new Error(noBindingMessage(input.controlUrl, choice.candidates));
+  const labels = [...choice.candidates.map(candidateLabel), ALL_INTERFACES_LABEL];
+  const index = await terminalPicker(rt).one(
+    `${urlHost(input.controlUrl)} is not an address of ${sshTarget}. Where should control listen? Clients and agents must reach the address you pick (behind NAT, pick the address the public IP forwards to)`,
+    labels,
+    0,
+  );
+  const hostIp = index < choice.candidates.length ? choice.candidates[index].address : '0.0.0.0';
+  const bindings = [{ port: input.port, hostIp }];
+  return { bindings, public: bindings.some(isPublicBinding), source: 'chosen in the terminal' };
+}
+
+/** Running `control setup` over an existing control rebuilds it from this run's flags alone; say what that changes. */
+function warnWhenSetupChangesInstall(
+  rt: CliRuntime,
+  sshTarget: string,
+  existing: ControlInstall | undefined,
+  plan: { controlUrl: string; bindings: ControlBinding[]; extraSans: string[] },
+): void {
+  if (!existing) return; // nothing installed yet (or not by setup): there is nothing to compare
   const oldBindings = existing.bindings.map(controlPortMapping).join(', ');
-  const newBinding = controlPortMapping({ port: plan.port });
+  const newBinding = plan.bindings.map(controlPortMapping).join(', ');
   const changes = [
     ...(oldBindings !== newBinding ? [`bindings ${oldBindings} -> ${newBinding}`] : []),
     ...(new URL(existing.controlUrl).origin !== new URL(plan.controlUrl).origin
@@ -229,6 +287,11 @@ export async function runControlUpgrade(
         `  host:        ${sshTarget}`,
         `  image:       ${current.image} -> ${image}`,
         `  mTLS ports:  ${current.bindings.map(controlPortMapping).join(', ')} (kept)`,
+        ...(current.bindings.some((b) => !b.hostIp)
+          ? [
+              '  note:        control is published on every interface; `tug control setup --bind <address>` limits it to one',
+            ]
+          : []),
         `  control URL: ${current.controlUrl} (kept)`,
         ...(current.extraSans.length
           ? [`  extra names: ${current.extraSans.join(', ')} (kept)`]
@@ -249,7 +312,7 @@ export async function runControlUpgrade(
       throw new Error('cancelled; nothing was changed');
     progress.stage(`Checking control host ${sshTarget}`);
     await preflightRemote(rt, sshTarget, {
-      ports: [...new Set(current.bindings.map(({ port }) => port))],
+      controlBindings: current.bindings,
       minDiskMb: 2048,
       progress,
     });
@@ -326,6 +389,12 @@ function addSetup(rt: CliRuntime, parent: Command, description: string): void {
     )
     .option('--port <port>', 'published mTLS port', '8443')
     .option(
+      '--bind <address>',
+      "address of the control host to publish the mTLS port on (repeat or comma-separate for several; 0.0.0.0 publishes on every interface). Default: the existing control's binding, else the control URL's address when the host has it",
+      collectList,
+      [],
+    )
+    .option(
       '--credential-out <file>',
       'also write the root credential to this 0600 file (for example to hand it to CI)',
     )
@@ -342,6 +411,8 @@ function addSetup(rt: CliRuntime, parent: Command, description: string): void {
       const cfg = loadCfg(rt);
       if (!o.import && !o.credentialOut)
         throw new Error('--no-import needs --credential-out, or the root credential would be lost');
+      if (!isPort(Number(o.port)) || !/^\d+$/.test(o.port))
+        throw new Error('--port must be an integer from 1 to 65535');
       // The control URL clients use: --control-url, TUG_CONTROL_URL or the config's controlUrl, else the SSH target's host
       // and the published port. Clients verify a name generated from the CA, so this is only an address.
       const controlUrl = cfg.requestedControlUrl ?? defaultControlUrl(sshTarget, o.port);
@@ -360,13 +431,32 @@ function addSetup(rt: CliRuntime, parent: Command, description: string): void {
       }
       const image = resolveImage(o.image, o.buildLocalImage, rt.version);
       assertPublished(rt, image);
+      const port = Number(o.port);
+      const existing = await readExistingControl(rt, sshTarget);
+      const bind = await resolveControlBindings(
+        rt,
+        sshTarget,
+        {
+          controlUrl,
+          port,
+          explicit: o.bind.length ? o.bind : (cfg.controlBind ?? []),
+          explicitSource: o.bind.length ? '--bind' : 'controlBind in the config file',
+          existing,
+        },
+        interactive,
+      );
+      if (bind.public)
+        err(
+          rt,
+          `note: control will be reachable on ${bind.bindings.map(controlPortMapping).join(', ')} from anywhere that can reach this address, including the internet unless a firewall blocks it; mutual TLS still refuses anyone without a credential. To keep it private, advertise a private address with --control-url, or pass --bind <private address>`,
+        );
       err(
         rt,
         [
           'Control plan',
           `  host:        ${sshTarget}`,
           `  control URL: ${controlUrl}`,
-          `  mTLS port:   ${o.port}`,
+          `  mTLS port:   ${describeBindings(bind.bindings, controlPortMapping)}, ${bind.source}`,
           `  image:       ${image}`,
           `  docker:      ${o.installDocker ? 'install Engine' : missingDocker ? 'not installed (the preflight will fail)' : 'must already be installed'}`,
           `  credential:  ${[o.import ? 'imported into the local config' : '', o.credentialOut ? `written to ${o.credentialOut}` : ''].filter(Boolean).join(' and ')}`,
@@ -381,13 +471,13 @@ function addSetup(rt: CliRuntime, parent: Command, description: string): void {
         }
         progress.stage(`Checking control host ${sshTarget}`);
         await preflightRemote(rt, sshTarget, {
-          ports: [Number(o.port)],
+          controlBindings: bind.bindings,
           minDiskMb: 2048,
           progress,
         });
-        await warnWhenSetupChangesInstall(rt, sshTarget, {
+        warnWhenSetupChangesInstall(rt, sshTarget, existing, {
           controlUrl,
-          port: Number(o.port),
+          bindings: bind.bindings,
           extraSans: o.extraSan,
         });
         const runImage = o.buildLocalImage
@@ -404,7 +494,7 @@ function addSetup(rt: CliRuntime, parent: Command, description: string): void {
           {
             image: runImage,
             controlUrl,
-            bindings: [{ port: Number(o.port) }],
+            bindings: bind.bindings,
             extraSans: o.extraSan,
           },
           progress,

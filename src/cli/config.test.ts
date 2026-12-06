@@ -607,3 +607,32 @@ test('controlSsh names the control host, and the overlay wins over the tracked f
     );
   });
 });
+
+test('controlBind takes one address or a list, and the overlay wins over the tracked file', async () => {
+  await withDir(async (dir) => {
+    await fs.writeFile(path.join(dir, 'tug.yml'), 'controlBind: 10.0.0.5\n');
+    assert.deepEqual(
+      (await resolveCliConfig({}, {}, dir)).controlBind,
+      ['10.0.0.5'],
+      'a single address should become a one-item list',
+    );
+    await fs.writeFile(path.join(dir, 'tug.local.yml'), 'controlBind: [10.0.0.5, 100.64.0.7]\n');
+    assert.deepEqual(
+      (await resolveCliConfig({}, {}, dir)).controlBind,
+      ['10.0.0.5', '100.64.0.7'],
+      'the overlay list should replace the tracked value',
+    );
+    await fs.writeFile(path.join(dir, 'tug.local.yml'), 'controlBind: []\n');
+    await assert.rejects(
+      resolveCliConfig({}, {}, dir),
+      /controlBind must name at least one address/,
+      'an empty list is refused rather than read as "no binding"',
+    );
+    await fs.writeFile(path.join(dir, 'tug.local.yml'), 'controlBind: [10.0.0.5, ""]\n');
+    await assert.rejects(
+      resolveCliConfig({}, {}, dir),
+      /controlBind\[1\] must be a nonempty single-line string/,
+      'each list item is checked and named by position',
+    );
+  });
+});

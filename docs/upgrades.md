@@ -35,7 +35,7 @@ Roll control back with `tug control upgrade --rollback`, which redeploys the ima
 | 4 | Checks that the CA on the volume did not change |
 | 5 | Waits for control to answer with its version |
 
-Upgrade and rollback preserve every supported IPv4 and IPv6 binding for the mTLS port. Installations with extra published container ports must be upgraded manually. Rollback redeploys `tug:rollback`. Across a schema change, the older control refuses the migrated database, see [Rolling back](#rolling-back). After the upgrade, match the agents with `tug node upgrade --all`, see [Upgrade an agent](nodes.md#upgrade-an-agent).
+Upgrade and rollback preserve every supported IPv4 and IPv6 binding for the mTLS port. A control published on every interface stays so, and the plan notes it; `tug control setup --bind <address>` narrows it ([Where control listens](control-plane.md#where-control-listens)). Installations with extra published container ports must be upgraded manually. Rollback redeploys `tug:rollback`. Across a schema change, the older control refuses the migrated database, see [Rolling back](#rolling-back). After the upgrade, match the agents with `tug node upgrade --all`, see [Upgrade an agent](nodes.md#upgrade-an-agent).
 
 ## How version skew is checked
 

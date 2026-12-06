@@ -504,6 +504,67 @@ test('the control port check passes for a free port or the control container, an
   await fs.rm(dir, { recursive: true, force: true });
 });
 
+test('a control port check for one address ignores the same port on another address but not a wildcard', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-portcheck-ip-'));
+  const bin = path.join(dir, 'bin');
+  await fs.mkdir(bin);
+  const stub = async (name: string, body: string) =>
+    fs.writeFile(path.join(bin, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  await stub('docker', 'true');
+  const run = async (listener: string, hostIp: string) => {
+    await stub('ss', `echo "LISTEN 0 4096 ${listener} 0.0.0.0:*"`);
+    try {
+      await exec('sh', ['-c', controlPortCheck(8443, hostIp)], {
+        env: { PATH: `${bin}${path.delimiter}/usr/bin${path.delimiter}/bin` },
+      });
+      return 0;
+    } catch (e) {
+      return (e as { code: number }).code;
+    }
+  };
+  try {
+    assert.equal(
+      await run('203.0.113.10:8443', '10.0.0.5'),
+      0,
+      'another address on the same port does not conflict',
+    );
+    assert.notEqual(
+      await run('10.0.0.5:8443', '10.0.0.5'),
+      0,
+      'the same address and port conflicts',
+    );
+    assert.notEqual(
+      await run('0.0.0.0:8443', '10.0.0.5'),
+      0,
+      'an IPv4 wildcard listener conflicts',
+    );
+    assert.notEqual(await run('[::]:8443', '10.0.0.5'), 0, 'an IPv6 wildcard listener conflicts');
+    assert.notEqual(await run('*:8443', '10.0.0.5'), 0, 'a dual-stack wildcard listener conflicts');
+    assert.equal(
+      await run('10.0.0.5:18443', '10.0.0.5'),
+      0,
+      'a port that only ends in the same digits does not conflict',
+    );
+    assert.notEqual(
+      await run('[2001:db8::10]:8443', '2001:db8::10'),
+      0,
+      'an IPv6 address matches in brackets',
+    );
+    assert.notEqual(
+      await run('203.0.113.10:8443', '0.0.0.0'),
+      0,
+      'a wildcard binding conflicts with any listener on the port',
+    );
+    assert.throws(
+      () => controlPortCheck(8443, 'a.example'),
+      /not an IP address/,
+      'a name never reaches the shell',
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('the ingress port check passes for a free port, tug Caddy or the control container, and fails for another web server', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-ingresscheck-'));
   const bin = path.join(dir, 'bin');

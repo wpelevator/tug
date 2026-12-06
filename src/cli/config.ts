@@ -97,6 +97,8 @@ interface ParsedConfig {
   controlUrl?: string;
   /** SSH target of the control host, the default for `control upgrade`. */
   controlSsh?: string;
+  /** Addresses `control setup` publishes the mTLS port on, the default for `--bind`. */
+  controlBind?: string[];
   /** Path of a credential file; only an untracked overlay may name one. */
   credential?: string;
   project?: string;
@@ -123,6 +125,8 @@ export interface ResolvedCliConfig {
   requestedControlUrl?: string;
   /** `controlSsh` from the config: where `control upgrade` and `upgrade` reach the control host. */
   controlSsh?: string;
+  /** `controlBind` from the config: the addresses `control setup` binds when no `--bind` is given. */
+  controlBind?: string[];
   credential?: Credential;
   credentialFile?: string;
   /** The project commands work on; {@link ProjectSource} says which rule chose it (see `resolveProject`). */
@@ -204,6 +208,7 @@ export async function resolveCliConfig(
     controlUrl: normalizeControlUrl(controlUrl),
     requestedControlUrl: requestedControlUrl ? normalizeControlUrl(requestedControlUrl) : undefined,
     controlSsh: config.controlSsh,
+    controlBind: config.controlBind,
     credential,
     credentialFile,
     project,
@@ -332,6 +337,13 @@ function text(value: unknown, where: string): string {
   return value;
 }
 
+/** One address or a list of them; each is checked as an IP when `control setup` uses it. */
+function addressList(value: unknown, where: string): string[] {
+  const items = Array.isArray(value) ? value : [value];
+  if (!items.length) throw new Error(`${where} must name at least one address`);
+  return items.map((item, i) => text(item, Array.isArray(value) ? `${where}[${i}]` : where).trim());
+}
+
 /** Same rule as --name, so a name from the file is as safe as one typed. */
 function nodeName(name: string): string {
   if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/.test(name))
@@ -390,6 +402,7 @@ function parseConfig(input: unknown, dir: string, overlay?: string): ParsedConfi
   for (const [key, value] of Object.entries(input)) {
     if (key === 'controlUrl' || key === 'controlSsh' || key === 'project')
       config[key] = text(value, key);
+    else if (key === 'controlBind') config.controlBind = addressList(value, key);
     else if (key === 'credential') {
       if (overlay)
         throw new Error(
@@ -413,6 +426,7 @@ function parseConfig(input: unknown, dir: string, overlay?: string): ParsedConfi
       const known = [
         'controlUrl',
         'controlSsh',
+        'controlBind',
         'project',
         ...(overlay ? [] : ['credential']),
         ...Object.keys(COMMAND_SETTINGS),
@@ -433,6 +447,7 @@ function mergeConfigs(base: ParsedConfig, overlay: ParsedConfig): ParsedConfig {
   return {
     controlUrl: overlay.controlUrl ?? base.controlUrl,
     controlSsh: overlay.controlSsh ?? base.controlSsh,
+    controlBind: overlay.controlBind ?? base.controlBind,
     project: overlay.project ?? base.project,
     credential: overlay.credential ?? base.credential,
     commandDefaults: { ...base.commandDefaults, ...overlay.commandDefaults },
