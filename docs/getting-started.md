@@ -54,7 +54,7 @@ mkdir my-first-tug && cd my-first-tug
 tug setup root@203.0.113.5
 ```
 
-Allow tug to install Docker if necessary and confirm the plan. Setup installs control and imports a root operator credential to your computer. The credential has full administrative access; keep it private. Setup creates `tug.yml` for shared defaults and a local overlay pointing to the credential. Keep working in this directory: the CLI searches the current directory for configuration, not its parents. See [project and configuration selection](cli.md#arguments-options-and-configuration).
+Allow tug to install Docker if necessary and confirm the plan. Setup installs control and imports a root operator credential to your computer. Control listens on the VPS address you gave, which is public, and setup notes that; mutual TLS refuses anyone without a credential. [Where control listens](control-plane.md#where-control-listens) shows how to keep it on a private network instead. The credential has full administrative access; keep it private. Setup creates `tug.yml` for shared defaults and a local overlay pointing to the credential. Keep working in this directory: the CLI searches the current directory for configuration, not its parents. See [project and configuration selection](cli.md#arguments-options-and-configuration).
 
 ```sh
 tug status

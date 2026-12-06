@@ -44,7 +44,7 @@ A positional argument names the primary target: the SSH host for `node add`, the
 - **Project scope.** `--project` applies to project-scoped commands. `status` and node commands are control-wide.
 - **Control URLs** must be `https://`.
 - **Credentials are never arguments**, because arguments show up in process listings and shell history. Use `TUG_CREDENTIAL`, `TUG_CREDENTIAL_FILE` or `tug init`. `secret set --value` has the same exposure, so omit it to read the value from stdin.
-- **List flags.** `deploy --move`, `deploy --hold`, `restore run --writers`, `credential create --project`, `node add|replace|repair|register|enroll --label`, `control setup --extra-san` and `backup destination set --env` take a comma-separated list, a repeated flag, or both: `--move db,web` equals `--move db --move web`. Values are names and cannot contain a comma.
+- **List flags.** `deploy --move`, `deploy --hold`, `restore run --writers`, `credential create --project`, `node add|replace|repair|register|enroll --label`, `control setup --extra-san`, `control setup --bind` and `backup destination set --env` take a comma-separated list, a repeated flag, or both: `--move db,web` equals `--move db --move web`. Values are names and cannot contain a comma.
 
 ### Output and exit codes
 
@@ -85,6 +85,7 @@ Each key is the camelCase of the long flag it supplies a default for, with the s
 | --- | --- | --- |
 | `controlUrl` | `--control-url` | All. `control setup` also advertises it and writes it into control's environment |
 | `controlSsh` | `<ssh-target>` of the control host | `control upgrade`, `control stop`, `control restart`, `upgrade` |
+| `controlBind` | `--bind` (one address or a list) | `control setup` |
 | `project` | `--project` | Project-scoped commands |
 | `credential` (overlay only) | `--credential` | All |
 | `file` | `-f, --file` | `deploy`, `lint`, `values` |
@@ -169,6 +170,7 @@ Steps that run on a host over SSH (Docker installation, preflight, image transfe
 | `--extra-san <name>` | Extra certificate name for control. Repeatable |
 | `--install-docker` | Install Docker when missing |
 | `--port <port>` | Host port for mutual TLS. Default `8443` |
+| `--bind <address>` | Address of the control host to publish the port on. Repeatable or comma-separated. `0.0.0.0` publishes on every interface. Default: the running control's address on a rerun, else the control URL's address when the host has it, else a menu in a terminal and an error without one. See [Where control listens](control-plane.md#where-control-listens) |
 | `--image <tag>` | Control image. Default: this CLI's version |
 | `--build-local-image` | Build the image from the checkout and copy it over SSH |
 | `--credential-out <file>` | Also save the credential to a `0600` file |
@@ -176,7 +178,7 @@ Steps that run on a host over SSH (Docker installation, preflight, image transfe
 | `--recover-root` | Replace only root's key, from the control host |
 | `-y, --yes` | Skip the confirmation |
 
-In a terminal, setup offers to install Docker, prints the plan and asks to confirm. Without a terminal it never prompts. The advertised address follows [Where control is](#where-control-is). See [Control plane](control-plane.md).
+In a terminal, setup offers to install Docker, chooses the listen address when the control URL names none on the host, prints the plan and asks to confirm. Without a terminal it never prompts. The advertised address follows [Where control is](#where-control-is). See [Control plane](control-plane.md).
 
 ### `tug control upgrade`
 

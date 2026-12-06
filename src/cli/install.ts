@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import * as yaml from 'js-yaml';
 
 /** The agent dials container IPs for health checks; from the default bridge they are unreachable on current Docker (29.x), so it always shares the host network namespace. */
@@ -49,12 +50,24 @@ export function enrollmentCloudInit(bootstrap: string, command: string): string 
  */
 export const CONTROL_CONTAINER = 'tug-control-control-1';
 
-/** A TCP port is free, or is held by the control container this install would replace, so installing again upgrades in place. */
-export function controlPortCheck(port: number): string {
+/**
+ * A TCP port is free, or is held by the control container this install would replace, so installing again upgrades in
+ * place. With a specific `hostIp` only a listener on that address or on a wildcard conflicts; a service on another
+ * address of the host with the same port does not stop Docker from binding this one.
+ */
+export function controlPortCheck(port: number, hostIp?: string): string {
   if (!Number.isInteger(port) || port < 1 || port > 65535)
     throw new Error('port must be an integer from 1 to 65535');
+  const ip = hostIp?.replace(/^\[|\]$/g, '').toLowerCase();
+  if (ip !== undefined && isIP(ip) === 0) throw new Error(`${hostIp} is not an IP address`);
+  let listener = `[.:]${port}$`;
+  if (ip !== undefined && ip !== '0.0.0.0' && ip !== '::') {
+    const escaped = ip.replace(/\./g, '\\.');
+    const own = isIP(ip) === 6 ? `\\[${escaped}\\]` : escaped;
+    listener = `^(${own}|0\\.0\\.0\\.0|\\*|\\[::\\]):${port}$`;
+  }
   return `command -v ss >/dev/null 2>&1 || exit 0
-ss -ltn | awk '{print $4}' | grep -qE '[.:]${port}$' || exit 0
+ss -ltn | awk '{print $4}' | grep -qE '${listener}' || exit 0
 [ -n "$(docker ps -q --filter 'name=^/${CONTROL_CONTAINER}$' --filter 'publish=${port}' 2>/dev/null)" ]
 `;
 }
