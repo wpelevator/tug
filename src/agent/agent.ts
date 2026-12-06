@@ -13,7 +13,6 @@ import dns from 'node:dns/promises';
 import { WebSocket } from 'ws';
 import {
   agentIdentityCsr,
-  rekeyCertificate,
   describeMissingIdentity,
   installIdentity,
   loadAgentDocument,
@@ -102,8 +101,6 @@ import type {
   StatusReport,
   WakeResponse,
   WorkResponse,
-  RekeyRequest,
-  RekeyResponse,
 } from '../protocol.ts';
 
 // Connect-only override (for example an SSH tunnel); the certificate is still verified against the credential's public URL.
@@ -134,8 +131,6 @@ export interface AgentContext {
   rolloutPorts?: string;
   /** Sends an event over the open stream socket; false when there is none, and the event goes by HTTP instead. */
   pushEvent?: (event: AgentEvent) => boolean;
-  /** Set from the last work response while control rotates its CA and this node still holds the old one's certificate. */
-  rekey?: WorkResponse['rekey'];
 }
 
 /** Reports an event to control: over the stream socket while it is open (no request, no handshake), else by HTTP. */
@@ -1599,7 +1594,6 @@ export function startApplyHeartbeat(
 
 export async function pollOnce(ctx: AgentContext = defaultContext()): Promise<ProjectStatus[]> {
   const work = await api<PolledWork>(ctx, '/agent/v1/work');
-  ctx.rekey = work.rekey;
   const stopHeartbeat = startApplyHeartbeat(ctx);
   try {
     return await applyWork(ctx, work);
@@ -1803,49 +1797,17 @@ export async function main(): Promise<void> {
           body: JSON.stringify({ csr }),
         }),
       );
-      useIdentity(next);
+      const transport = createTransport(next, CONTROL_URL_OVERRIDE);
+      const previous = ctx.http;
+      ctx.http = transport.http as HttpClient;
+      ctx.credential = next;
+      void previous;
+      renewAt = renewalTime(next.cert);
+      wake.close();
       log.info('node certificate renewed', { node: NODE_NAME });
     } catch (e) {
       renewAt = Date.now() + RENEW_RETRY_MS;
       log.failure('certificate renewal failed; keeping the current certificate', e, {
-        node: NODE_NAME,
-      });
-    }
-  };
-  /** Swaps the client to a new identity and reconnects the stream with it. */
-  const useIdentity = (next: AgentDocument): void => {
-    ctx.http = createTransport(next, CONTROL_URL_OVERRIDE).http as HttpClient;
-    ctx.credential = next;
-    activeDocument = next;
-    renewAt = renewalTime(next.cert);
-    wake.close();
-  };
-  let rekeyAfter = 0;
-  /** Moves to control's new CA when a rotation asks for it; a failure keeps the old identity, which control still accepts. */
-  const rekeyIfAsked = async (): Promise<void> => {
-    const rekey = ctx.rekey;
-    if (!rekey || Date.now() < rekeyAfter || !ctx.credential) return;
-    try {
-      const next = await rekeyCertificate(
-        STATE_DIR,
-        ctx.credential as AgentDocument,
-        rekey.algorithm,
-        (csr) =>
-          api<RekeyResponse>(ctx, '/agent/v1/rekey', {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ csr } satisfies RekeyRequest),
-          }),
-      );
-      ctx.rekey = undefined;
-      useIdentity(next);
-      log.info('node moved to the rotated control CA', {
-        node: NODE_NAME,
-        algorithm: rekey.algorithm,
-      });
-    } catch (e) {
-      rekeyAfter = Date.now() + RENEW_RETRY_MS;
-      log.failure('moving to the rotated control CA failed; keeping the current identity', e, {
         node: NODE_NAME,
       });
     }
@@ -1875,7 +1837,6 @@ export async function main(): Promise<void> {
     } catch (e) {
       log.failure('agent poll failed', e, { node: NODE_NAME });
     }
-    await rekeyIfAsked();
     try {
       await wake.wait(INTERVAL);
     } catch (e) {

@@ -14,7 +14,7 @@ const usage = `Usage: tug-runtime <control|agent> [command]
   control issue-credential         issue an operator credential on the control-plane host (--name, --role, --replace)
   agent                            run the node agent
   agent identity [--current NODE] [--algorithm ALG]
-                                   print the CSR for this node's pending key (of ALG: ml-dsa-87, the default, or
+                                   print the CSR for this node's pending key (of ALG: ml-dsa-65, the default, or
                                    ecdsa-p256), or for the installed key of NODE
   agent install-cert               install an identity response read from stdin`;
 if (process.argv.slice(2).some((a) => a === '--help' || a === '-h' || a === 'help')) {
@@ -56,7 +56,7 @@ switch (role) {
         const algorithmFlag = process.argv.indexOf('--algorithm');
         const algorithm = algorithmFlag === -1 ? undefined : process.argv[algorithmFlag + 1];
         if (algorithm !== undefined && !isSignatureAlgorithm(algorithm))
-          throw new Error('--algorithm must be ml-dsa-87 or ecdsa-p256');
+          throw new Error('--algorithm must be ml-dsa-65 or ecdsa-p256');
         process.stdout.write(
           await agentIdentityCsr(process.env.TUG_STATE_DIR || '/var/lib/tug', {
             current,

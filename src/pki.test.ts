@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net';
 import {
   Pki,
   BACKDATE_MS,
+  CsrError,
   certificateAlgorithm,
   keyAlgorithm,
   HYBRID_KEY_EXCHANGE,
@@ -126,8 +127,8 @@ test('CSR verification rejects bad signatures and unsupported keys', async () =>
   const tampered = Buffer.from(csr.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
   tampered[tampered.length - 3] ^= 0xff;
   const bad = `-----BEGIN CERTIFICATE REQUEST-----\n${tampered.toString('base64')}\n-----END CERTIFICATE REQUEST-----\n`;
-  await assert.rejects(verifyCsr(bad, 'ml-dsa-87'), /./, 'a tampered CSR must be rejected');
-  await assert.rejects(verifyCsr('nope', 'ml-dsa-87'), /valid PKCS#10/, 'garbage is not a CSR');
+  await assert.rejects(verifyCsr(bad, 'ml-dsa-65'), /./, 'a tampered CSR must be rejected');
+  await assert.rejects(verifyCsr('nope', 'ml-dsa-65'), /valid PKCS#10/, 'garbage is not a CSR');
   const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const keyFile = path.join(await tmp(), 'rsa.key');
   await fs.writeFile(keyFile, rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }));
@@ -140,20 +141,20 @@ test('CSR verification rejects bad signatures and unsupported keys', async () =>
     '/CN=x',
   ]).toString();
   await assert.rejects(
-    verifyCsr(rsaCsr, 'ml-dsa-87'),
-    /must be ML-DSA-87/,
-    'an RSA key must be rejected for an ML-DSA-87 CA',
+    verifyCsr(rsaCsr, 'ml-dsa-65'),
+    /must be ML-DSA-65/,
+    'an RSA key must be rejected for an ML-DSA-65 CA',
   );
   const p256 = await createCsr((await generateKeyPair('ecdsa-p256')).privateKeyPem);
   await assert.rejects(
-    verifyCsr(p256, 'ml-dsa-87'),
-    /must be ML-DSA-87/,
-    'a P-256 key must be rejected for an ML-DSA-87 CA',
+    verifyCsr(p256, 'ml-dsa-65'),
+    /must be ML-DSA-65/,
+    'a P-256 key must be rejected for an ML-DSA-65 CA',
   );
   await assert.rejects(
     verifyCsr(csr, 'ecdsa-p256'),
     /must be ECDSA P-256/,
-    'an ML-DSA-87 key must be rejected for a P-256 CA',
+    'an ML-DSA-65 key must be rejected for a P-256 CA',
   );
   assert.ok(
     (await verifyCsr(p256, 'ecdsa-p256')).keyHash,
@@ -460,88 +461,31 @@ test('the JSON that credential create prints is accepted as a credential, and a 
   );
 });
 
-test('a rotation keeps the old CA as legacy, and an interrupted swap or finish is completed on load', async () => {
+test('a new CA is ML-DSA-65, and an existing P-256 CA keeps signing with P-256', async () => {
+  const fresh = await Pki.load(await tmp(), true);
+  assert.equal(fresh.algorithm, 'ml-dsa-65', 'a new installation creates an ML-DSA-65 CA');
+
   const dir = await tmp();
-  const pki = await Pki.load(dir, true, { algorithm: 'ecdsa-p256' });
-  assert.equal(pki.algorithm, 'ecdsa-p256', 'a CA can still be created with P-256');
-  const oldCa = pki.caPem;
-  const oldKey = await fs.readFile(path.join(dir, 'ca.key'), 'utf8');
-  await pki.rotate();
-  assert.equal(pki.algorithm, 'ml-dsa-87', 'a rotation defaults to ML-DSA-87');
-  assert.equal(pki.legacyPem, oldCa, 'the old CA becomes the legacy CA');
-  assert.deepEqual(
-    pki.trustedCas,
-    [pki.caPem, oldCa],
-    'client certificates from both CAs are trusted during the rotation',
-  );
-  const legacyLeaf = await pki.issueServer({ dns: [], ip: [] }, 'legacy');
-  assert.equal(pki.issuerOf(legacyLeaf.cert), 'legacy', 'the legacy CA still signs on request');
+  await Pki.load(dir, true, { algorithm: 'ecdsa-p256' });
+  const reloaded = await Pki.load(dir, true);
   assert.equal(
-    keyAlgorithm(legacyLeaf.key),
+    reloaded.algorithm,
     'ecdsa-p256',
-    'a certificate from the legacy CA gets a key of its algorithm',
+    'loading a P-256 CA from before 5.0 keeps it, even where a new CA would be ML-DSA-65',
   );
-  assert.ok(
-    new crypto.X509Certificate(legacyLeaf.cert).subjectAltName?.includes(controlNameFromCa(oldCa)),
-    'the legacy server certificate names the control name clients of the legacy CA ask for',
+  const server = await reloaded.issueServer({ dns: ['control.example'], ip: [] });
+  assert.equal(keyAlgorithm(server.key), 'ecdsa-p256', 'the server key follows the CA');
+  const node = await generateKeyPair('ml-dsa-65');
+  await assert.rejects(
+    reloaded.signClientCsr(await createCsr(node.privateKeyPem), identityUri('node', 'n1'), 60_000),
+    (e: unknown) =>
+      e instanceof CsrError && /csr key must be ECDSA P-256/.test(e.message) && e.status === 400,
+    'a P-256 control refuses an ML-DSA-65 CSR as a client error that names the algorithm it needs',
   );
-  await assert.rejects(pki.rotate(), /already in progress/, 'one rotation at a time');
-  const reloaded = await Pki.load(dir, false);
-  assert.equal(reloaded.legacyPem, oldCa, 'the legacy CA survives a restart');
-  await pki.finishRotation();
-  assert.equal(pki.legacyPem, null, 'finishing drops the legacy CA');
-  assert.equal(pki.issuerOf(legacyLeaf.cert), null, 'nothing from the legacy CA is recognized');
-  assert.equal((await Pki.load(dir, false)).legacyPem, null, 'and it stays dropped');
-
-  // A crash after the stage was committed but before the swap: load completes the rotation.
-  const crashed = await tmp();
-  await fs.writeFile(path.join(crashed, 'ca.key'), oldKey);
-  await fs.writeFile(path.join(crashed, 'ca.crt'), oldCa);
-  const stagedDir = await tmp();
-  const staged = await Pki.load(stagedDir, true);
-  const stagedKey = await fs.readFile(path.join(stagedDir, 'ca.key'), 'utf8');
-  await fs.writeFile(path.join(crashed, 'ca-next.key'), stagedKey);
-  await fs.writeFile(path.join(crashed, 'ca-next.crt'), staged.caPem);
-  let recovered = await Pki.load(crashed, false);
-  assert.equal(recovered.caPem, staged.caPem, 'a committed stage becomes the current CA on load');
-  assert.equal(recovered.legacyPem, oldCa, 'and the CA it replaced becomes the legacy CA');
-
-  // A crash between renaming the staged key and the staged certificate.
-  const halfway = await tmp();
-  await fs.writeFile(path.join(halfway, 'ca.key'), stagedKey);
-  await fs.writeFile(path.join(halfway, 'ca.crt'), oldCa);
-  await fs.writeFile(path.join(halfway, 'legacy-ca.key'), oldKey);
-  await fs.writeFile(path.join(halfway, 'legacy-ca.crt'), oldCa);
-  await fs.writeFile(path.join(halfway, 'ca-next.crt'), staged.caPem);
-  recovered = await Pki.load(halfway, false);
-  assert.equal(recovered.caPem, staged.caPem, 'the staged certificate joins its key');
-  assert.equal(recovered.legacyPem, oldCa, 'the legacy copy made before the swap is kept');
-
-  // An uncommitted stage (no certificate yet) is discarded.
-  const uncommitted = await tmp();
-  await fs.writeFile(path.join(uncommitted, 'ca.key'), oldKey);
-  await fs.writeFile(path.join(uncommitted, 'ca.crt'), oldCa);
-  await fs.writeFile(path.join(uncommitted, 'ca-next.key'), stagedKey);
-  recovered = await Pki.load(uncommitted, false);
-  assert.equal(recovered.caPem, oldCa, 'an uncommitted stage never replaces the CA');
-  await assert.rejects(fs.access(path.join(uncommitted, 'ca-next.key')), 'and is removed');
-
-  // An interrupted finish leaves the legacy certificate without its key.
-  const finishing = await tmp();
-  await fs.writeFile(path.join(finishing, 'ca.key'), oldKey);
-  await fs.writeFile(path.join(finishing, 'ca.crt'), oldCa);
-  await fs.writeFile(path.join(finishing, 'legacy-ca.crt'), staged.caPem);
-  recovered = await Pki.load(finishing, false);
-  assert.equal(
-    recovered.legacyPem,
-    null,
-    'a legacy certificate without its key is an interrupted finish',
-  );
-  await assert.rejects(fs.access(path.join(finishing, 'legacy-ca.crt')), 'which load completes');
 });
 
 test('keys and CSRs work with both algorithms and the algorithm is read from the material', async () => {
-  for (const algorithm of ['ml-dsa-87', 'ecdsa-p256'] as const) {
+  for (const algorithm of ['ml-dsa-65', 'ecdsa-p256'] as const) {
     const keys = await generateKeyPair(algorithm);
     assert.equal(
       keyAlgorithm(keys.privateKeyPem),

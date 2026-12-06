@@ -97,11 +97,6 @@ export const ROUTE_ROLES: Record<string, RouteRole> = {
   'POST /api/v1/credentials': 'admin',
   'GET /api/v1/credentials': 'admin',
   'DELETE /api/v1/credentials/:name': 'admin',
-  // Every operator replaces its own credential, whatever its role: that is how a CA rotation reaches CI and teammates.
-  'POST /api/v1/credentials/rotate': 'read',
-  'GET /api/v1/ca': 'admin',
-  'POST /api/v1/ca/rotate': 'admin',
-  'POST /api/v1/ca/finish': 'admin',
 };
 
 /** The authenticated caller of an API request. `projects` is null when the credential is not project-scoped. */
@@ -114,8 +109,6 @@ export interface CredentialRow {
   id: string;
   name: string;
   key_hash: string;
-  /** Fingerprint of the CA that certified the key; null for a credential issued before 5.0. */
-  ca_hash: string | null;
   role: Role;
   projects_json: string | null;
   created_at: string;
@@ -236,10 +229,9 @@ export async function createCredential(
       );
       if (existing) {
         db.run(
-          'UPDATE operator_credentials SET id=?,key_hash=?,ca_hash=?,role=?,projects_json=?,created_at=?,created_by=?,last_used_at=NULL,expires_at=?,revoked_at=NULL WHERE name=?',
+          'UPDATE operator_credentials SET id=?,key_hash=?,role=?,projects_json=?,created_at=?,created_by=?,last_used_at=NULL,expires_at=?,revoked_at=NULL WHERE name=?',
           credentialId,
           issued.keyHash,
-          pki.caFingerprint,
           request.role,
           request.projects ? JSON.stringify(request.projects) : null,
           now(),
@@ -256,11 +248,10 @@ export async function createCredential(
       }
     }
     db.run(
-      'INSERT INTO operator_credentials(id,name,key_hash,ca_hash,role,projects_json,created_at,created_by,expires_at) VALUES(?,?,?,?,?,?,?,?,?)',
+      'INSERT INTO operator_credentials(id,name,key_hash,role,projects_json,created_at,created_by,expires_at) VALUES(?,?,?,?,?,?,?,?)',
       credentialId,
       request.name,
       issued.keyHash,
-      pki.caFingerprint,
       request.role,
       request.projects ? JSON.stringify(request.projects) : null,
       now(),
@@ -279,41 +270,6 @@ export async function createCredential(
     ...info(
       db.get<CredentialRow>('SELECT * FROM operator_credentials WHERE name=?', request.name)!,
     ),
-    credential: issued.credential,
-  };
-}
-
-/**
- * Replaces a credential's key and certificate with new ones from the current CA, keeping its name, role, projects and
- * expiry. The old key stops working at once, so the caller must store the returned credential before anything else.
- */
-export async function rotateCredential(
-  db: Db,
-  pki: Pki,
-  url: string,
-  credentialId: string,
-): Promise<CredentialInfo & { credential: Credential }> {
-  const row = db.get<CredentialRow>('SELECT * FROM operator_credentials WHERE id=?', credentialId);
-  if (!row || row.revoked_at) throw statusError(404, 'credential not found');
-  const lifetime = row.expires_at
-    ? Math.min(Date.parse(row.expires_at) - Date.now(), OPERATOR_MAX_LIFETIME_MS)
-    : OPERATOR_MAX_LIFETIME_MS;
-  if (!(lifetime > 0)) throw statusError(400, 'credential has expired');
-  const nextId = id('cred');
-  const issued = await pki.issueClient(identityUri('operator', nextId), lifetime, url);
-  // Conditional on the key the caller presented, so two concurrent rotations cannot both succeed.
-  const changed = db.run(
-    'UPDATE operator_credentials SET id=?,key_hash=?,ca_hash=?,expires_at=?,last_used_at=NULL WHERE id=? AND key_hash=?',
-    nextId,
-    issued.keyHash,
-    pki.caFingerprint,
-    issued.notAfter.toISOString(),
-    row.id,
-    row.key_hash,
-  );
-  if (!changed.changes) throw statusError(409, 'credential changed concurrently; retry');
-  return {
-    ...info(db.get<CredentialRow>('SELECT * FROM operator_credentials WHERE id=?', nextId)!),
     credential: issued.credential,
   };
 }

@@ -9,8 +9,7 @@ import type https from 'node:https';
 export function serverTlsOptions(options: {
   cert: string;
   key: string;
-  /** The CAs client certificates may chain to; more than one only during a CA rotation. */
-  ca: string | string[];
+  ca: string;
 }): https.ServerOptions {
   return {
     cert: options.cert,

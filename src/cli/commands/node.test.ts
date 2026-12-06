@@ -98,13 +98,13 @@ test('declining the final confirmation cancels before anything changes', async (
 
 test('node add asks the host for its installed key, replace and repair ask for a new one', () => {
   assert.equal(
-    agentIdentityArgs('create', 'app1', 'ml-dsa-87'),
-    "identity --current 'app1' --algorithm ml-dsa-87",
+    agentIdentityArgs('create', 'app1', 'ml-dsa-65'),
+    "identity --current 'app1' --algorithm ml-dsa-65",
     're-running node add must reuse an enrolled agent key so control sees an idempotent retry',
   );
   assert.equal(
-    agentIdentityArgs('replace', 'app1', 'ml-dsa-87'),
-    'identity --algorithm ml-dsa-87',
+    agentIdentityArgs('replace', 'app1', 'ml-dsa-65'),
+    'identity --algorithm ml-dsa-65',
     'node replace and node repair must rotate the key, so they never ask for the installed one',
   );
   assert.equal(

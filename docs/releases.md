@@ -55,13 +55,14 @@ Control 4.0 reads the database written by 3.x and changes no table. A destinatio
 
 ## Upgrading to 5.0: post-quantum signatures
 
-A new control creates an ML-DSA-87 CA, and every certificate it issues carries an ML-DSA-87 key ([Cryptography](cryptography.md#signatures)). An existing control keeps its ECDSA P-256 CA and works as before until you rotate it. 5.0 is a new major, so the CLI, control and agents move together, as for 4.0:
+A new control creates an ML-DSA-65 CA, and every certificate it issues carries an ML-DSA-65 key ([Cryptography](cryptography.md#signatures)). An existing control keeps its ECDSA P-256 CA and works as before. 5.0 is a new major, so the CLI, control and agents move together, as for 4.0:
 
 1. Run every CLI, CI runner and laptop on Node 24.19 or newer from nodejs.org. The CLI refuses older Node, and a Node that links an OpenSSL older than 3.5 cannot verify an ML-DSA control.
 2. Upgrade with `tug upgrade` from a 5.0 CLI ([Upgrade control and nodes](upgrades.md)), through to the last node. The image runs Node 26.
-3. When ready, move to ML-DSA-87 with `tug control ca rotate`, `tug credential rotate` for each credential and `tug control ca finish` ([Move an installation to ML-DSA-87](cryptography.md#move-an-installation-to-ml-dsa-87)). Nodes on a 4.x agent are not asked to rekey, which is why step 2 comes first.
 
-Control 5.0 reads the database written by 4.x and adds the columns a rotation needs: which CA certified each node and credential, and a node's next key. Rows from 4.x read as the P-256 CA. A control backup from 4.x restores on 5.0. A backup taken from an ML-DSA control holds keys that 4.x cannot read, so it restores only on 5.0 or newer. `GET /api/v1/ca`, `POST /api/v1/ca/rotate`, `POST /api/v1/ca/finish`, `POST /api/v1/credentials/rotate` and `POST /agent/v1/rekey` are new routes, and `WorkResponse` has an optional `rekey`. `agent identity` takes `--algorithm`, and an ML-DSA control refuses a P-256 CSR with `400`.
+Upgrading does not change a CA's algorithm, and `tug doctor` warns on a P-256 control. To sign with ML-DSA-65, provision a new installation and move your projects to it ([Move an installation to ML-DSA-65](cryptography.md#move-an-installation-to-ml-dsa-65)).
+
+The database schema is unchanged. A control backup from 4.x restores on 5.0. A backup taken from an ML-DSA control holds keys that 4.x cannot read, so it restores only on 5.0 or newer. `agent identity` takes `--algorithm`, and a control refuses a CSR whose key does not use its CA's algorithm with `400`.
 
 ## What 1.0 freezes
 

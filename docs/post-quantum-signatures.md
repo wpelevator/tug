@@ -1,6 +1,6 @@
 # Post-quantum signatures: replacing ECDSA P-256 (evaluation)
 
-Status: evaluated 6 December 2026 against `3a38a40`; built in 5.0 with ML-DSA-87 for the CA and every leaf ([Outcome](#outcome)). The SLH-DSA root is not built. This record compares replacements for the ECDSA P-256 certificates of control's private CA, with measurements on tug's own TLS settings and certificate code, and the migration plan it led to. The operator guide is [Cryptography](cryptography.md#signatures).
+Status: evaluated 6 December 2026 against `3a38a40`; built in 5.0 with ML-DSA-65 for the CA and every leaf, and without the CA rotation the plan proposed ([Outcome](#outcome)). The SLH-DSA root is not built. This record compares replacements for the ECDSA P-256 certificates of control's private CA, with measurements on tug's own TLS settings and certificate code, and the plan it led to. The operator guide is [Cryptography](cryptography.md#signatures).
 
 ## Verdict
 
@@ -96,7 +96,7 @@ Through tug's code path on both versions, WebCrypto keys with `@peculiar/x509` 3
 
 | Role | Algorithm | Reason |
 | --- | --- | --- |
-| Leaf certificates (control server, nodes, operators) | ML-DSA-87 | Highest ML-DSA level, the CNSA 2.0 choice, about 4 KB more per handshake than ML-DSA-65 |
+| Leaf certificates (control server, nodes, operators) | ML-DSA-87 (5.0 ships ML-DSA-65, see [Outcome](#outcome)) | Highest ML-DSA level, the CNSA 2.0 choice, about 10 KB more per full handshake than ML-DSA-65 |
 | Root CA | ML-DSA-87, or SLH-DSA-SHA2-192s if a `KeyObject` signing path for the CA is accepted | With an SLH-DSA root, a structured-lattice break would expose short-lived leaves that can be reissued under the same root, instead of the root itself |
 | Key exchange | X25519MLKEM768 (in place) | Hybrid; revisit X25519MLKEM1024 or a non-lattice KEM when OpenSSL offers them by default |
 | Runtime | CLI on Node 24.19+, control and agent image on Node 26 | Only the image signs, and Node 26 has stable WebCrypto ML-DSA |
@@ -110,14 +110,16 @@ Through tug's code path on both versions, WebCrypto keys with `@peculiar/x509` 3
 
 ## Outcome
 
-5.0 shipped steps 1 to 3 in one major, with these differences from the plan:
+5.0 shipped steps 1 and 3 in one major, with two decisions that differ from the plan:
 
-- No CA bundle in credentials. A credential pins one CA, and during a rotation control picks the server chain by the control name a client asks for (SNI), so `controlNameFromCa` stays a function of one CA and the credential file stays `v: 1`. On Node 24 an ML-DSA default context keeps its certificate when SNI selects a P-256 context, so the legacy chain is the default context and the current chain is selected by name. A PEM string that mixes ML-DSA and ECDSA CAs makes Node refuse every client certificate, so control passes its trusted CAs as a list.
-- Nodes rekey instead of waiting for renewal. A work response asks a node on the retiring CA to rekey, the new key is stored as the node's next key and replaces the old one on its first connection, so neither side's crash locks a node out.
-- Operator credentials cannot move on their own, because control never holds their private keys. Each holder runs `tug credential rotate`, and a CI secret has to be replaced by hand: that is the part of a rotation that needs people. `tug control ca` lists who is left, and `finish` refuses until the list is empty unless `--force` is given.
-- The default changed with the major instead of after an opt-in minor, because a 5.0 control's ML-DSA backup cannot be read by 4.x anyway.
+- **ML-DSA-65, not ML-DSA-87, for the CA and every leaf.** Level 3 keeps a full handshake at about 32 KB instead of 42 KB, and the review group's "highest level each application can support" is weighed against that cost on every connection that opens. The algorithm is read from the key material, so a later move to ML-DSA-87 is a new constant and a new installation, not new code.
+- **No CA rotation (step 2).** A CA keeps its algorithm for life, an installation from before 5.0 keeps signing with P-256, and moving to ML-DSA-65 means provisioning a new installation ([Cryptography](cryptography.md#move-an-installation-to-ml-dsa-65)). A rotation was built and tested on the 5.0 branch, then removed before release because few installations exist and it cost more than a reprovision saves. Without the old CA's key at hand, operator credentials could not move on their own anyway: each holder would rotate by hand. The rotation needed:
+  - two server chains selected by the control name each client asks for (SNI), with the legacy chain as the default context, because on Node 24 an ML-DSA default context keeps its certificate when SNI selects a P-256 one;
+  - the trusted CAs passed to Node as a list, because one PEM string that mixes ML-DSA and ECDSA CAs makes Node refuse every client certificate;
+  - nodes rekeying through a dedicated route, with the new key stored as the node's next key so that a crash on either side keeps the node working;
+  - a schema step recording which CA issued each node and credential.
 
-Step 4 (refusing classical key exchange) is not done.
+The default changed with the major instead of after an opt-in minor, because a 5.0 control's ML-DSA backup cannot be read by 4.x anyway. Step 4 (refusing classical key exchange) is not done.
 
 ## Open questions
 

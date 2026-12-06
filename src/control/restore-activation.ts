@@ -99,8 +99,8 @@ export async function activateRestore(options: {
     await options.afterStep?.('master-key');
     await fs.cp(path.join(restoreDir, 'pki'), path.join(dataDir, 'pki'), {
       recursive: true,
-      // Server certificates (one per CA during a rotation) are regenerated for this control's own address.
-      filter: (source) => !['server.json', 'server-legacy.json'].includes(path.basename(source)),
+      // The server certificate is regenerated for this control's own address.
+      filter: (source) => path.basename(source) !== 'server.json',
     });
     await options.afterStep?.('pki');
   } catch (error) {

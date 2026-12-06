@@ -10,12 +10,14 @@ import { createApp, listen } from './control.ts';
 import { issueHostCredential } from './credential-issue.ts';
 import { createTransport } from '../transport.ts';
 import { Pki, createCsr, decodeCredential, generateKeyPair, identityUri } from '../pki.ts';
-import type { Credential } from '../pki.ts';
+import type { Credential, SignatureAlgorithm } from '../pki.ts';
 import { testImageResolver } from '../../tests/helpers.ts';
 
-async function start() {
+/** A control over real mTLS. `algorithm` creates its CA first, as an installation from before 5.0 has a P-256 one. */
+async function start(options: { algorithm?: SignatureAlgorithm } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-mtls-'));
   process.env.TUG_DATA_DIR = dir;
+  if (options.algorithm) await Pki.load(path.join(dir, 'pki'), true, options);
   process.env.TUG_RENEW_MIN_INTERVAL_MS = '0';
   const app = await createApp({
     images: { resolve: testImageResolver },
@@ -49,7 +51,7 @@ async function start() {
   }
   /** Registers a node the way `node add` does: the node makes its key, an admin posts the CSR. */
   async function newNode(name: string, mode: 'create' | 'replace' = 'create', keyPem?: string) {
-    const keys = keyPem ? { privateKeyPem: keyPem } : await generateKeyPair();
+    const keys = keyPem ? { privateKeyPem: keyPem } : await generateKeyPair(options.algorithm);
     const csr = await createCsr(keys.privateKeyPem);
     const res = await call(root, 'POST', `/api/v1/nodes/${name}/identity`, { csr, mode });
     assert.equal(
@@ -303,11 +305,40 @@ test('diagnostics report CA, server and node certificate expiry', async () => {
     assert.equal(certificates.server.state, 'ok', 'the server certificate is valid');
     assert.ok(certificates.server.daysLeft >= 89, 'the server certificate lasts about 90 days');
     assert.ok(certificates.ca.daysLeft > 3000, 'the CA lasts about ten years');
+    assert.equal(certificates.algorithm, 'ml-dsa-65', 'a new control signs with ML-DSA-65');
+    assert.equal(
+      certificates.warnings,
+      undefined,
+      'an ML-DSA-65 control has nothing to warn about',
+    );
     const nodes = res.body.checks.find((c: { name: string }) => c.name === 'nodes');
     assert.equal(nodes.nodes[0].certificate.state, 'ok', 'the node certificate is valid');
     assert.ok(
       nodes.nodes[0].certificate.daysLeft >= 89,
       'the node certificate lasts about 90 days',
+    );
+  } finally {
+    await s.close();
+  }
+});
+
+test('a P-256 control from before 5.0 keeps serving nodes over mTLS and diagnostics say how to move to ML-DSA-65', async () => {
+  const s = await start({ algorithm: 'ecdsa-p256' });
+  try {
+    const node = await s.newNode('n1');
+    assert.equal(
+      (await s.call(node.credential, 'GET', '/agent/v1/work')).status,
+      200,
+      'a P-256 node certificate authenticates to a P-256 control',
+    );
+    const res = await s.call(s.root, 'GET', '/api/v1/diagnostics');
+    const certificates = res.body.checks.find((c: { name: string }) => c.name === 'certificates');
+    assert.equal(certificates.ok, true, 'a P-256 CA is a warning, not a failure');
+    assert.equal(certificates.algorithm, 'ecdsa-p256', 'diagnostics name the CA algorithm');
+    assert.match(
+      certificates.warnings.join('\n'),
+      /signs with ECDSA P-256.*provision a new installation to sign with ML-DSA-65/,
+      'the warning names the remedy',
     );
   } finally {
     await s.close();

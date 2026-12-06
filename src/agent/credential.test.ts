@@ -334,6 +334,17 @@ test('identity --current refuses an agent enrolled as another node and leaves it
   );
 });
 
+test('identity --current never reuses an installed key of another algorithm, which belongs to another installation', async () => {
+  const s = await enrolled('n1');
+  const csr = await agentIdentityCsr(s.dir, { current: 'n1', algorithm: 'ecdsa-p256' });
+  const { keyHash } = await verifyCsr(csr, 'ecdsa-p256');
+  assert.notEqual(
+    keyHash,
+    certKeyHash(s.doc.cert),
+    'a host enrolled under one CA algorithm gets a new key of the other when added to such a control',
+  );
+});
+
 test('identity --current on a host with no installed identity behaves like a first enrollment', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-agent-fresh-'));
   const first = await agentIdentityCsr(dir, { current: 'n1' });

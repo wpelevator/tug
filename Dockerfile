@@ -1,4 +1,4 @@
-# Node 26: control and agents sign with ML-DSA-87 through WebCrypto, which Node 24 still marks experimental (with a
+# Node 26: control and agents sign with ML-DSA-65 through WebCrypto, which Node 24 still marks experimental (with a
 # warning in every log). The CLI needs only Node 24.19, which verifies ML-DSA certificates through OpenSSL 3.5.
 FROM node:26-alpine AS build
 WORKDIR /app

@@ -27,12 +27,8 @@ import {
   parseImageId,
 } from '../upgrade.ts';
 import type { AgentInstall } from '../upgrade.ts';
-import type {
-  CaStatus,
-  EnrollmentCredentialResponse,
-  IdentityResponse,
-  JoinKey,
-} from '../../protocol.ts';
+import type { EnrollmentCredentialResponse, IdentityResponse, JoinKey } from '../../protocol.ts';
+import { certificateAlgorithm } from '../../pki.ts';
 import type { SignatureAlgorithm } from '../../pki.ts';
 import { loadTemplate } from '../load-template.ts';
 import {
@@ -118,7 +114,7 @@ function addNodeIdentityOptions(command: Command): Command {
 /**
  * The `agent identity` arguments for each mode. Adding a node reuses the key of an agent already enrolled as that
  * name, so re-running `node add` upgrades it in place; replacing or repairing asks for a new key on purpose. A new key
- * uses `algorithm`, the algorithm of control's signing CA.
+ * uses `algorithm`, the algorithm of control's CA.
  */
 export function agentIdentityArgs(
   mode: 'create' | 'replace',
@@ -176,11 +172,13 @@ async function installNodeIdentity(
     progress.stage(`Creating identity for node ${name}`);
     // Adding a node the host is already enrolled as reuses its key, so re-running `node add` upgrades the agent in place;
     // `node replace` and `node repair` deliberately ask for a new key.
-    const { current: ca } = await request<CaStatus>(rt, 'GET', '/api/v1/ca');
+    // The operator's credential pins control's CA, so its algorithm is the one a new node key must use.
+    // transportFor above has already refused a missing credential.
+    const algorithm = certificateAlgorithm(cfg.credential!.ca);
     const csr = await runCapture(rt, 'ssh', [
       '--',
       sshTarget,
-      agent(agentIdentityArgs(mode, name, ca.algorithm)),
+      agent(agentIdentityArgs(mode, name, algorithm)),
     ]);
     const response = await request<IdentityResponse>(
       rt,

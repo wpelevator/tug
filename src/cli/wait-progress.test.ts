@@ -340,7 +340,6 @@ test('long-wait commands report progress on stderr and retain their results and 
       );
       session.env = { ...session.env, PATH: bin + path.delimiter + session.env.PATH };
       routes = {
-        'GET /api/v1/ca': { current: { algorithm: 'ml-dsa-87' } },
         'POST /api/v1/nodes/n1/identity': { node: { id: 'n1', name: 'n1' } },
         'GET /api/v1/nodes': { nodes: [{ name: 'n1', last_seen_at: '2099-01-01T00:00:00.000Z' }] },
       };

@@ -88,7 +88,7 @@ Control accepts only client-certificate connections, so the binary must be able 
 
 **Verified (Node).** `tools/scripts/verify-mtls-runtime.js` issues a CA, a server certificate and an operator credential with `@peculiar/x509`, serves mTLS with the production options (TLS 1.3, client certificate required, no session resumption), and calls it through `createTransport`, including the loopback connect-target override that still verifies the generated control name, a refusal of a server certificate without that name and a handshake refusal without a client certificate. `npm run test:smoke:image` runs it inside the shipped runtime image (Node 24 on Alpine/musl), so `@peculiar/x509` and undici are checked on musl with no native build step or extra system package. The same script passes on Node 26 on macOS.
 
-**Post-quantum (not checked).** From 5.0 control presents ML-DSA-87 certificates and negotiates X25519MLKEM768. Bun's TLS is BoringSSL, and whether its client verifies ML-DSA certificates and offers the hybrid group has not been run; a binary that cannot verify ML-DSA cannot reach a 5.0 control at all. Check both before the first release ([Cryptography](cryptography.md)).
+**Post-quantum (not checked).** From 5.0 control presents ML-DSA-65 certificates and negotiates X25519MLKEM768. Bun's TLS is BoringSSL, and whether its client verifies ML-DSA certificates and offers the hybrid group has not been run; a binary that cannot verify ML-DSA cannot reach a 5.0 control at all. Check both before the first release ([Cryptography](cryptography.md)).
 
 **Bun.** The first review had no Bun toolchain; the prototype above has since run the compiled binary and settled items 1, 3 (partly) and 4 below. The original risk list is kept for context:
 

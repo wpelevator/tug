@@ -40,7 +40,7 @@ tug credential create alice --role read
 | Storage | Records (name, role, projects, key hash, expiry, revocation) live in the control database, so `tug control backup` includes them and `tug control restore` returns the credential set, including revocations, to the backup's state. Private keys are never stored on control |
 | `root` | An ordinary named admin issued on the control host by `tug control setup`. Upgrades never reissue it. `tug control setup --recover-root` replaces only its key without the API. Prefer named admin credentials day to day |
 
-To replace a credential, create a new name, verify it, update consumers, then revoke the old name. Keep at least one verified admin throughout. To give a credential a new key under the same name, its holder runs `tug credential rotate`: every role may rotate its own credential, which is how CI and teammates leave a CA that `tug control ca rotate` retires ([Cryptography](cryptography.md#move-an-installation-to-ml-dsa-87)). In CI, rotate with the secret in `TUG_CREDENTIAL` and store the printed credential as the new secret right away.
+To replace a credential, create a new name, verify it, update consumers, then revoke the old name. Keep at least one verified admin throughout.
 
 ## Deploying from GitHub Actions
 
@@ -117,7 +117,7 @@ The certificate's URI SAN names the identity class, which decides which routes t
 
 | SAN | Class | May reach |
 | --- | --- | --- |
-| `tug:node:<id>` | Node (`<id>` is the immutable node ID, not the node name) | `/agent/v1/*`, including `POST /agent/v1/renew`, `POST /agent/v1/rekey` during a CA rotation, and the agent stream |
+| `tug:node:<id>` | Node (`<id>` is the immutable node ID, not the node name) | `/agent/v1/*`, including `POST /agent/v1/renew` and the agent stream |
 | `tug:operator:<id>` | Operator or CI | `/api/v1/*`, `/api/v1/live` and `/api/v1/watch`, subject to role and project scope |
 | `tug:enroll:<id>` | Bootstrap | `POST /agent/v1/enroll` only |
 
@@ -207,10 +207,6 @@ The project column says how a scoped credential's allowed projects are checked: 
 | `POST /api/v1/credentials` | `admin` | Control-wide |
 | `GET /api/v1/credentials` | `admin` | Control-wide |
 | `DELETE /api/v1/credentials/:name` | `admin` | Control-wide |
-| `POST /api/v1/credentials/rotate` | `read` | The caller's own credential: a new key from the current CA, same name, role, projects and expiry. The old key stops working once the response is sent |
-| `GET /api/v1/ca` | `admin` | Control-wide; the CA, and during a rotation the legacy CA and the nodes and credentials still on it |
-| `POST /api/v1/ca/rotate` | `admin` | Control-wide; body `algorithm` (`ml-dsa-87`, the default, or `ecdsa-p256`). `409` while a rotation is in progress |
-| `POST /api/v1/ca/finish` | `admin` | Control-wide; body `force`. `409` with `pending` while nodes or credentials still hold certificates from the legacy CA, unless `force` is set |
 
 ## Failures
 

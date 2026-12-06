@@ -5,7 +5,6 @@
 import { deploymentLifecycle } from './db/lifecycles.ts';
 import { activeStates, terminalStates } from './db/lifecycle.ts';
 import type { HostResources } from './host-resources.ts';
-import type { SignatureAlgorithm } from './pki.ts';
 
 // ---- Compose input (what the operator deploys) -------------------------------------------------
 
@@ -579,11 +578,6 @@ export interface WorkResponse {
   ports?: PortBinding;
   /** Per project, services that must stay stopped because a restore is rewriting their data. */
   holds?: Record<string, string[]>;
-  /**
-   * Present while control rotates its CA and this node still holds a certificate from the CA being retired: the
-   * algorithm of the new CA, for the key the node sends to `POST /agent/v1/rekey`.
-   */
-  rekey?: { algorithm: SignatureAlgorithm };
 }
 
 /**
@@ -822,42 +816,6 @@ export interface RenewRequest {
 }
 export interface RenewResponse {
   certificate: string;
-}
-
-/** Body of `POST /agent/v1/rekey`: a CSR for a new node key of the algorithm `WorkResponse.rekey` names. */
-export interface RekeyRequest {
-  csr: string;
-}
-/** A certificate for the new key from control's current CA, and that CA, which the node pins from then on. */
-export interface RekeyResponse {
-  certificate: string;
-  ca: string;
-}
-
-/** One of control's CAs, as `GET /api/v1/ca` reports it. */
-export interface CaInfo {
-  algorithm: SignatureAlgorithm;
-  /** SHA-256 of the CA's SubjectPublicKeyInfo. */
-  fingerprint: string;
-  notAfter: string;
-  /** The generated name control answers to for clients that pin this CA. */
-  controlName: string;
-}
-/** Response of `GET /api/v1/ca`, and of the rotation routes. */
-export interface CaStatus {
-  current: CaInfo;
-  /** The CA a rotation is retiring; null outside a rotation. */
-  legacy: CaInfo | null;
-  /** Principals that still hold certificates from the legacy CA; empty outside a rotation. */
-  pending: { nodes: string[]; credentials: string[] };
-}
-/** Body of `POST /api/v1/ca/rotate`. */
-export interface CaRotateRequest {
-  algorithm?: SignatureAlgorithm;
-}
-/** Body of `POST /api/v1/ca/finish`: `force` drops the legacy CA even while principals still depend on it. */
-export interface CaFinishRequest {
-  force?: boolean;
 }
 
 /** Response of `POST /api/v1/nodes/enrollment-credential`: the bootstrap credential, usable once for `POST /agent/v1/enroll`. */
