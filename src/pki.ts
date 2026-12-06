@@ -621,14 +621,21 @@ export function probeKeyExchange(
   });
 }
 
+/** Credentials whose keys this runtime has read and matched; weak, so a renewed credential's predecessor is collected. */
+const usableCredentials = new WeakSet<Credential>();
+
 /**
  * TLS client options pinned to the credential's CA. The server is verified by its generated control name, never by the
  * address the connection goes to, so an address override (a tunnel, a private IP, a moved host) keeps full verification.
  */
 export function clientTlsOptions(credential: Credential): tls.ConnectionOptions {
   // Where every connection to control starts: a runtime that cannot use this credential's keys fails here, in plain words.
-  certificateAlgorithm(credential.ca);
-  assertKeyMatchesCertificate(credential.cert, credential.key);
+  // A credential that passed once keeps passing for the life of the process: the runtime and the key do not change.
+  if (!usableCredentials.has(credential)) {
+    certificateAlgorithm(credential.ca);
+    assertKeyMatchesCertificate(credential.cert, credential.key);
+    usableCredentials.add(credential);
+  }
   const name = controlNameFromCa(credential.ca);
   return {
     ca: credential.ca,

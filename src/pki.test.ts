@@ -578,6 +578,13 @@ test('a credential can be decoded without its key check, for a runtime that cann
     /certificate does not match the private key/,
     'connecting runs the key check that decoding skipped',
   );
+  const usable = { ...credential };
+  clientTlsOptions(usable);
+  usable.key = (await generateKeyPair()).privateKeyPem;
+  assert.doesNotThrow(
+    () => clientTlsOptions(usable),
+    'a credential that passed once is not read again on later connections in the same process',
+  );
 });
 
 test('keys and CSRs work with both algorithms and the algorithm is read from the material', async () => {
