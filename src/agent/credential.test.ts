@@ -15,7 +15,15 @@ import {
   renewCertificate,
 } from './credential.ts';
 import { createTransport } from '../transport.ts';
-import { NODE_LIFETIME_MS, Pki, certKeyHash, identityUri, serverNames, verifyCsr } from '../pki.ts';
+import {
+  DEFAULT_SIGNATURE_ALGORITHM,
+  NODE_LIFETIME_MS,
+  Pki,
+  certKeyHash,
+  identityUri,
+  serverNames,
+  verifyCsr,
+} from '../pki.ts';
 import type { IdentityResponse } from '../protocol.ts';
 import { serverTlsOptions } from '../control/tls-server.ts';
 
@@ -42,8 +50,8 @@ async function setup() {
 test('identity: repeating `agent identity` returns the same CSR and keeps one private key', async () => {
   const s = await setup();
   assert.equal(
-    (await verifyCsr(await agentIdentityCsr(s.dir))).keyHash,
-    (await verifyCsr(s.csr)).keyHash,
+    (await verifyCsr(await agentIdentityCsr(s.dir), DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
+    (await verifyCsr(s.csr, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     'the pending key is reused',
   );
   assert.equal(
@@ -287,7 +295,7 @@ test('identity --current on an agent enrolled as that node reuses the installed 
   const s = await enrolled('n1');
   const csr = await agentIdentityCsr(s.dir, { current: 'n1' });
   assert.equal(
-    (await verifyCsr(csr)).keyHash,
+    (await verifyCsr(csr, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     certKeyHash(s.doc.cert),
     'the CSR must carry the installed key so control treats node add as an idempotent retry',
   );
@@ -306,7 +314,7 @@ test('identity --current on an agent enrolled as that node reuses the installed 
 test('identity without --current on an enrolled agent generates a new key, so replace rotates it', async () => {
   const s = await enrolled('n1');
   assert.notEqual(
-    (await verifyCsr(await agentIdentityCsr(s.dir))).keyHash,
+    (await verifyCsr(await agentIdentityCsr(s.dir), DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     certKeyHash(s.doc.cert),
     'node replace must be able to install a different key',
   );
@@ -326,12 +334,48 @@ test('identity --current refuses an agent enrolled as another node and leaves it
   );
 });
 
+test('identity --current never reuses an installed key of another algorithm, which belongs to another installation', async () => {
+  const s = await enrolled('n1');
+  const csr = await agentIdentityCsr(s.dir, { current: 'n1', algorithm: 'ecdsa-p256' });
+  const { keyHash } = await verifyCsr(csr, 'ecdsa-p256');
+  assert.notEqual(
+    keyHash,
+    certKeyHash(s.doc.cert),
+    'a host enrolled under one CA algorithm gets a new key of the other when added to such a control',
+  );
+});
+
+test('identity --current without --algorithm reuses the installed key whatever its algorithm, as before 5.0', async () => {
+  const s = await enrolled('n1');
+  const csr = await agentIdentityCsr(s.dir, { current: 'n1' });
+  assert.equal(
+    (await verifyCsr(csr, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
+    certKeyHash(s.doc.cert),
+    'a CLI that passes no algorithm keeps the in-place upgrade of node add',
+  );
+});
+
+test('identity --current refuses another node name even when the installed key belongs to another installation', async () => {
+  const s = await enrolled('n1');
+  await assert.rejects(
+    agentIdentityCsr(s.dir, { current: 'n2', algorithm: 'ecdsa-p256' }),
+    /enrolled as node n1 with another installation, not n2; add it as n1, or remove it from that installation first \(`tug node remove n1 --teardown`\)/,
+    'a host enrolled elsewhere is never taken over under a new name, and the message names both ways out',
+  );
+  assert.equal(
+    (await loadAgentDocument(s.dir))?.key,
+    s.doc.key,
+    'a refused request must not change the installed identity',
+  );
+});
+
 test('identity --current on a host with no installed identity behaves like a first enrollment', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-agent-fresh-'));
   const first = await agentIdentityCsr(dir, { current: 'n1' });
   assert.equal(
-    (await verifyCsr(await agentIdentityCsr(dir, { current: 'n1' }))).keyHash,
-    (await verifyCsr(first)).keyHash,
+    (await verifyCsr(await agentIdentityCsr(dir, { current: 'n1' }), DEFAULT_SIGNATURE_ALGORITHM))
+      .keyHash,
+    (await verifyCsr(first, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     'a fresh host generates one pending key and keeps reusing it',
   );
 });

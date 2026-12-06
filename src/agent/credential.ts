@@ -2,14 +2,16 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  DEFAULT_SIGNATURE_ALGORITHM,
   createCsr,
   generateKeyPair,
   identityUri,
+  keyAlgorithm,
   parseCredential,
   validateInstalledCertificate,
   writeFileDurable,
 } from '../pki.ts';
-import type { Credential, PersistHooks } from '../pki.ts';
+import type { Credential, PersistHooks, SignatureAlgorithm } from '../pki.ts';
 import type { IdentityResponse } from '../protocol.ts';
 
 /** The agent's persisted identity: the common credential plus the node it names. */
@@ -62,10 +64,11 @@ export async function loadAgentDocument(stateDir: string): Promise<AgentDocument
   }
 }
 
-async function pendingKey(stateDir: string): Promise<string> {
+/** The pending key when it uses `algorithm`, else a new one of `algorithm` saved first. */
+async function pendingKey(stateDir: string, algorithm: SignatureAlgorithm): Promise<string> {
   const existing = (await readJson(pendingFile(stateDir))) as PendingDocument | null;
-  if (existing?.key) return existing.key;
-  const keys = await generateKeyPair();
+  if (existing?.key && keyAlgorithm(existing.key) === algorithm) return existing.key;
+  const keys = await generateKeyPair(algorithm);
   await writeFileDurable(pendingFile(stateDir), JSON.stringify({ v: 1, key: keys.privateKeyPem }));
   return keys.privateKeyPem;
 }
@@ -79,23 +82,34 @@ async function pendingKey(stateDir: string): Promise<string> {
  * what `install-cert` validates the response against. An agent enrolled as another node is refused, because a second
  * node must never share its key. Without `current`, or on a host with no installed identity, a pending key is
  * generated as before, and `node replace` therefore rotates the key.
+ *
+ * `algorithm` is the algorithm of control's CA, which a new key must use. An installed key of another algorithm belongs
+ * to another installation (a host enrolled with a P-256 control and now added to an ML-DSA-65 one), so it is not
+ * reused and the host gets a new key. Without `algorithm` (a CLI from before 5.0), the installed key is reused as before.
  */
 export async function agentIdentityCsr(
   stateDir: string,
-  options: { current?: string } = {},
+  options: { current?: string; algorithm?: SignatureAlgorithm } = {},
 ): Promise<string> {
   if (options.current !== undefined) {
     const installed = await loadAgentDocument(stateDir);
     if (installed) {
+      const sameInstallation =
+        options.algorithm === undefined || keyAlgorithm(installed.key) === options.algorithm;
+      // Checked first whatever the algorithm: adding a host under another name must never silently take it over.
       if (installed.nodeName !== options.current)
         throw new Error(
-          `this host is enrolled as node ${installed.nodeName}, not ${options.current}; use \`tug node replace ${installed.nodeName}\` to re-enroll it, or remove that node first`,
+          sameInstallation
+            ? `this host is enrolled as node ${installed.nodeName}, not ${options.current}; use \`tug node replace ${installed.nodeName}\` to re-enroll it, or remove that node first`
+            : `this host is enrolled as node ${installed.nodeName} with another installation, not ${options.current}; add it as ${installed.nodeName}, or remove it from that installation first (\`tug node remove ${installed.nodeName} --teardown\`)`,
         );
-      await writeFileDurable(pendingFile(stateDir), JSON.stringify({ v: 1, key: installed.key }));
-      return createCsr(installed.key);
+      if (sameInstallation) {
+        await writeFileDurable(pendingFile(stateDir), JSON.stringify({ v: 1, key: installed.key }));
+        return createCsr(installed.key);
+      }
     }
   }
-  return createCsr(await pendingKey(stateDir));
+  return createCsr(await pendingKey(stateDir, options.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM));
 }
 
 /** Validates an identity response against the pending key and durably installs it as the agent document. */

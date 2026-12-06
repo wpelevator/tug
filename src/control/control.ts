@@ -2339,7 +2339,14 @@ export async function createApp(
   backupTimer.unref();
   /** Stops the scheduler; called when the server closes, so a closed control never ticks against a closed database. */
   app.locals.stopBackupScheduler = () => clearInterval(backupTimer);
-  const listenOnApp = app.listen.bind(app) as (...args: unknown[]) => import('node:http').Server;
+  // The test identity hook reads a whole credential from a request header, and ML-DSA-65 credentials are larger than
+  // Node's default 16 KiB header limit, so plain-HTTP test servers allow 64 KiB. The mTLS listener is unaffected.
+  const listenOnApp = (
+    options.identity
+      ? (...args: unknown[]) =>
+          http.createServer({ maxHeaderSize: 64 * 1024 }, app).listen(...(args as [number]))
+      : app.listen.bind(app)
+  ) as (...args: unknown[]) => import('node:http').Server;
   app.listen = ((...args: unknown[]) => {
     const server = listenOnApp(...args);
     server.once('close', () => {
@@ -5944,14 +5951,23 @@ export async function createApp(
       ];
       const warnings = [
         ...(ca.state === 'expiring'
-          ? [`the control CA expires in ${ca.daysLeft} days; plan a CA rotation`]
+          ? [
+              `the control CA expires in ${ca.daysLeft} days; provision a new installation before then, since a CA cannot be rotated`,
+            ]
           : []),
         ...(server.state === 'expiring'
           ? [`the server certificate expires in ${server.daysLeft} days and has not renewed`]
           : []),
+        // An installation from before 5.0: it keeps working, and a new installation is how it moves to ML-DSA-65.
+        ...(pki.algorithm === 'ecdsa-p256'
+          ? [
+              'the control CA signs with ECDSA P-256, which a future quantum computer can forge; provision a new installation to sign with ML-DSA-65 (see docs/cryptography.md)',
+            ]
+          : []),
       ];
       return {
         ok: problems.length === 0,
+        algorithm: pki.algorithm,
         ca,
         server,
         ...(problems.length && { error: problems.join('; ') }),

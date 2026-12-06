@@ -21,7 +21,7 @@ import {
 } from './credential.ts';
 import { createTransport } from '../transport.ts';
 import type { AgentDocument } from './credential.ts';
-import { clientTlsOptions, parseCredential } from '../pki.ts';
+import { certificateAlgorithm, clientTlsOptions, parseCredential } from '../pki.ts';
 import type { Credential } from '../pki.ts';
 import { createHash } from 'node:crypto';
 import { addressBoundServices, isRolling, serviceSecretVersions } from '../compose/compose.ts';
@@ -1743,7 +1743,10 @@ async function enroll(joinKey: string): Promise<AgentDocument> {
   }
   const transport = createTransport(decoded.credential, CONTROL_URL_OVERRIDE || decoded.connectUrl);
   log.info('enrolling with control', { node: decoded.name });
-  const csr = await agentIdentityCsr(STATE_DIR);
+  // The join key's credential pins the CA that will sign this node, so the node's key uses that CA's algorithm.
+  const csr = await agentIdentityCsr(STATE_DIR, {
+    algorithm: certificateAlgorithm(decoded.credential.ca),
+  });
   const body: EnrollRequest = {
     csr,
     address: process.env.TUG_NODE_ADDRESS,

@@ -42,7 +42,7 @@ The node generates its own key and certificate request. An admin credential auth
 | --- | --- |
 | 1. Preflight | Fails early with a fix hint unless the host has Docker Engine accessible to the SSH user, at least 1024 MB free under Docker's data root (usually `/var/lib/docker`), and can open a TCP connection to the control port. It checks reachability only and copies no credential to the host |
 | 2. State check | Refuses a host with unmigrated agent state, see [Moving agent state](#moving-agent-state-into-the-volume-node-migrate) |
-| 3. Identity | Runs `agent identity` in a throwaway container that mounts the `tug-agent` volume and prints the CSR for the pending key (`agent-pending.json` in the volume) |
+| 3. Identity | Runs `agent identity` in a throwaway container that mounts the `tug-agent` volume and prints the CSR for the pending key (`agent-pending.json` in the volume), a key of control's CA algorithm (`--algorithm`) |
 | 4. Authorize | Posts the CSR to `POST /api/v1/nodes/:name/identity` with `mode: create` |
 | 5. Install | Pipes the response into `agent install-cert`, which checks that the certificate names this node, chains to the CA in the response and matches the pending key, then writes `agent.json` in the volume |
 | 6. Start | Starts the agent container with the volume mounted |
@@ -72,7 +72,7 @@ A 1 GB VPS is enough for one site (a database and WordPress together use a few h
 
 ## Certificates, renewal and recovery
 
-Node certificates last 90 days. The agent renews at two thirds of the lifetime plus up to ten percent random jitter. It sends a CSR for its existing key to `POST /agent/v1/renew`, saves the new certificate durably, then swaps its HTTP client and reconnects the stream. If renewal fails, it keeps working on the old certificate until that expires. Authorization follows the key, so old certificates stay valid until they expire and routine renewal closes no connection. Control enforces a minimum interval between renewals per node (`TUG_RENEW_MIN_INTERVAL_MS`, default one hour).
+Node certificates use the algorithm of control's CA (ML-DSA-65, or ECDSA P-256 on an installation from before 5.0) and last 90 days. The agent's connection to control uses hybrid post-quantum key exchange, so recorded agent traffic, including the secrets it receives, stays secret ([Cryptography](cryptography.md#key-exchange)). The agent renews at two thirds of the lifetime plus up to ten percent random jitter. It sends a CSR for its existing key to `POST /agent/v1/renew`, saves the new certificate durably, then swaps its HTTP client and reconnects the stream. If renewal fails, it keeps working on the old certificate until that expires. Authorization follows the key, so old certificates stay valid until they expire and routine renewal closes no connection. Control enforces a minimum interval between renewals per node (`TUG_RENEW_MIN_INTERVAL_MS`, default one hour).
 
 | Situation | Command |
 | --- | --- |
@@ -201,7 +201,7 @@ Run it after a control upgrade. `tug upgrade` does both in order, see [Upgrade c
 
 | Behavior | Detail |
 | --- | --- |
-| What changes | The install script replaces the `tug-agent` container at the new image and reuses the host's installed key (`agent identity --current <name>`), so control treats it as an idempotent retry. The node record, address, labels and ingress role stay, no key changes, and the connect-only control URL and any custom rollout port range carry over from the running agent |
+| What changes | The install script replaces the `tug-agent` container at the new image and reuses the host's installed key (`agent identity --current <name> --algorithm <control's>`), so control treats it as an idempotent retry. The node record, address, labels and ingress role stay, no key changes, and the connect-only control URL and any custom rollout port range carry over from the running agent |
 | Refused | A node control does not know (`node add` enrolls it), and `--to` a version newer than control |
 | Skipped | A node already on the target image. `--force` reinstalls |
 | `--all` | Walks the nodes declared in `tug.yml` one at a time and continues after failures. This is the usual fleet upgrade |

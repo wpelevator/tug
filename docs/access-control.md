@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
       - name: Deploy
         env:
           TUG_CREDENTIAL: ${{ secrets.TUG_CREDENTIAL }}
@@ -88,6 +88,7 @@ jobs:
 - `deploy` waits for the rollout and fails the job when the deployment fails or times out. Add `--no-wait` to return at once.
 - Services with `build:` and no `image:` upload the checkout for a remote build on control. A service with both deploys its `image:`, so a workflow that pushes the image first needs no build flag, and one that wants control to build adds `--build`. Add `--build-local` to build on the runner, which has Docker, and upload the images instead.
 - Pin the CLI version (`@wpelevator/tug@<version>`) to match your control plane.
+- The runner needs Node 24.19 or newer from nodejs.org, which `actions/setup-node` installs: its OpenSSL 3.5 verifies control's ML-DSA certificates and negotiates post-quantum key exchange. A runner image's own distribution Node can link an older OpenSSL and fail the handshake ([Cryptography](cryptography.md#signatures)).
 - Rolling back from CI needs only the same credential: `npx @wpelevator/tug rollback`.
 
 ## Projects and scoping

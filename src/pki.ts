@@ -8,11 +8,99 @@ import * as x509 from '@peculiar/x509';
 
 type CryptoKey = crypto.webcrypto.CryptoKey;
 type CryptoKeyPair = crypto.webcrypto.CryptoKeyPair;
-type EcKeyAlgorithm = { name: string; namedCurve: string };
+type KeyAlgorithm = { name: string; namedCurve?: string };
 x509.cryptoProvider.set(crypto.webcrypto as never);
 
-const SIGNING = { name: 'ECDSA', hash: 'SHA-256' } as const;
-const KEY_ALG = { name: 'ECDSA', namedCurve: 'P-256' } as const;
+/**
+ * The signature algorithms a tug CA and its certificates can use. ML-DSA-65 (FIPS 204, NIST level 3) is what a new
+ * installation creates; ECDSA P-256 is what every installation before 5.0 created, and it keeps working until the
+ * installation is provisioned again ([Cryptography](../docs/cryptography.md)). A certificate's key always uses the
+ * algorithm of the CA that signs it, so one installation never mixes them.
+ */
+export const SIGNATURE_ALGORITHMS = ['ml-dsa-65', 'ecdsa-p256'] as const;
+export type SignatureAlgorithm = (typeof SIGNATURE_ALGORITHMS)[number];
+export const DEFAULT_SIGNATURE_ALGORITHM: SignatureAlgorithm = 'ml-dsa-65';
+export const isSignatureAlgorithm = (value: unknown): value is SignatureAlgorithm =>
+  SIGNATURE_ALGORITHMS.includes(value as SignatureAlgorithm);
+const PROFILES: Record<
+  SignatureAlgorithm,
+  { label: string; key: KeyAlgorithm; signing: { name: string; hash?: string } }
+> = {
+  'ml-dsa-65': { label: 'ML-DSA-65', key: { name: 'ML-DSA-65' }, signing: { name: 'ML-DSA-65' } },
+  'ecdsa-p256': {
+    label: 'ECDSA P-256',
+    key: { name: 'ECDSA', namedCurve: 'P-256' },
+    signing: { name: 'ECDSA', hash: 'SHA-256' },
+  },
+};
+/** The display name of an algorithm, such as `ML-DSA-65`. */
+export const algorithmLabel = (algorithm: SignatureAlgorithm): string => PROFILES[algorithm].label;
+
+/**
+ * A runtime whose crypto cannot use ML-DSA keys and certificates: a Node.js older than 24.7, or one linked to an OpenSSL
+ * older than 3.5, such as a distribution's package. It is raised where key material is first needed (connecting to
+ * control, reading a key's algorithm), so every command that does not touch an ML-DSA control keeps working.
+ */
+export class RuntimeSupportError extends Error {}
+
+let mlDsaSupport: boolean | undefined;
+/** Whether this runtime can generate and identify ML-DSA-65 keys. Probed once, on first need. */
+export function runtimeSupportsMlDsa(): boolean {
+  if (mlDsaSupport === undefined)
+    try {
+      mlDsaSupport =
+        crypto.generateKeyPairSync('ml-dsa-65' as never).publicKey.asymmetricKeyType ===
+        'ml-dsa-65';
+    } catch {
+      mlDsaSupport = false;
+    }
+  return mlDsaSupport;
+}
+
+/** The error for key material this runtime cannot read: a plain remedy on a runtime without ML-DSA, else `error` itself. */
+export function explainKeyError(error: unknown, supported: boolean): unknown {
+  if (supported) return error;
+  return new RuntimeSupportError(
+    `this runtime (Node.js ${process.versions.node}, OpenSSL ${process.versions.openssl}) cannot use the ML-DSA keys and certificates of control's CA; run tug on Node.js 24.19 or newer from nodejs.org, whose OpenSSL 3.5 supports them`,
+    { cause: error },
+  );
+}
+
+/** Reads key material, turning a failure on a runtime without ML-DSA into a {@link RuntimeSupportError}. */
+function readingKeys<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (e) {
+    throw explainKeyError(e, runtimeSupportsMlDsa());
+  }
+}
+
+/** The algorithm of a parsed key. A runtime that parses an ML-DSA key without knowing its type reports none. */
+export function algorithmOfKey(
+  key: Pick<crypto.KeyObject, 'asymmetricKeyType' | 'asymmetricKeyDetails'>,
+  supported: () => boolean = runtimeSupportsMlDsa,
+): SignatureAlgorithm {
+  if (key.asymmetricKeyType === 'ml-dsa-65') return 'ml-dsa-65';
+  if (key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1')
+    return 'ecdsa-p256';
+  const unsupported = new Error(
+    `unsupported key type ${key.asymmetricKeyType ?? 'unknown'}; tug uses ML-DSA-65 or ECDSA P-256`,
+  );
+  throw key.asymmetricKeyType === undefined
+    ? explainKeyError(unsupported, supported())
+    : unsupported;
+}
+/** The signature algorithm of a PEM private key. */
+export const keyAlgorithm = (privateKeyPem: string): SignatureAlgorithm =>
+  algorithmOfKey(readingKeys(() => crypto.createPrivateKey(privateKeyPem)));
+/** The algorithm of a certificate's key; for a CA certificate this is also the algorithm everything it signs uses. */
+export const certificateAlgorithm = (certPem: string): SignatureAlgorithm =>
+  algorithmOfKey(readingKeys(() => new crypto.X509Certificate(certPem).publicKey));
+function csrAlgorithm(alg: KeyAlgorithm): SignatureAlgorithm | null {
+  if (alg.name === 'ML-DSA-65') return 'ml-dsa-65';
+  if (alg.name === 'ECDSA' && alg.namedCurve === 'P-256') return 'ecdsa-p256';
+  return null;
+}
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 /** `notBefore` is back-dated so a host whose clock runs slightly slow can still install and renew. */
@@ -43,8 +131,12 @@ export interface Credential {
 export const encodeCredential = (credential: Credential): string =>
   Buffer.from(JSON.stringify(credential)).toString('base64url');
 
-/** Validates the shape and the HTTPS origin of an untrusted credential document, and that the key matches the certificate. */
-export function parseCredential(value: unknown): Credential {
+/**
+ * Validates the shape and the HTTPS origin of an untrusted credential document, and that the key matches the certificate.
+ * `verifyKey: false` skips the key check, for a runtime that cannot read the key: {@link clientTlsOptions} raises the
+ * {@link RuntimeSupportError} when the credential is used.
+ */
+export function parseCredential(value: unknown, options: { verifyKey?: boolean } = {}): Credential {
   if (!value || typeof value !== 'object') throw new Error('credential must be a JSON object');
   const c = value as Record<string, unknown>;
   if (c.v !== 1) throw new Error('credential version must be 1');
@@ -56,7 +148,7 @@ export function parseCredential(value: unknown): Credential {
     throw new Error('credential url must be a credential-free https origin');
   if (url.pathname !== '/') throw new Error('credential url must be an origin without a path');
   const credential = c as unknown as Credential;
-  assertKeyMatchesCertificate(credential.cert, credential.key);
+  if (options.verifyKey !== false) assertKeyMatchesCertificate(credential.cert, credential.key);
   return credential;
 }
 
@@ -65,7 +157,7 @@ export function parseCredential(value: unknown): Credential {
  * `tug credential create` prints, whose `credential` field holds the base64url form (so the whole output can be
  * pasted as a CI secret).
  */
-export function decodeCredential(text: string): Credential {
+export function decodeCredential(text: string, options: { verifyKey?: boolean } = {}): Credential {
   const trimmed = text.trim();
   let parsed: unknown;
   try {
@@ -77,15 +169,15 @@ export function decodeCredential(text: string): Credential {
   }
   const wrapped = (parsed as { credential?: unknown } | null)?.credential;
   if (typeof wrapped === 'string' && !('cert' in (parsed as object)))
-    return decodeCredential(wrapped);
-  return parseCredential(parsed);
+    return decodeCredential(wrapped, options);
+  return parseCredential(parsed, options);
 }
 
 export function assertKeyMatchesCertificate(certPem: string, keyPem: string): void {
-  const cert = new crypto.X509Certificate(certPem);
-  const derived = crypto.createPublicKey(crypto.createPrivateKey(keyPem));
-  if (!cert.checkPrivateKey(crypto.createPrivateKey(keyPem)) || !derived)
-    throw new Error('certificate does not match the private key');
+  const matches = readingKeys(() =>
+    new crypto.X509Certificate(certPem).checkPrivateKey(crypto.createPrivateKey(keyPem)),
+  );
+  if (!matches) throw new Error('certificate does not match the private key');
 }
 
 /** SHA-256 of the DER SubjectPublicKeyInfo: the identity a principal is authorized by. */
@@ -142,8 +234,10 @@ export interface KeyPair {
   privateKey: CryptoKey;
 }
 
-export async function generateKeyPair(): Promise<KeyPair> {
-  const keys = (await crypto.webcrypto.subtle.generateKey(KEY_ALG, true, [
+export async function generateKeyPair(
+  algorithm: SignatureAlgorithm = DEFAULT_SIGNATURE_ALGORITHM,
+): Promise<KeyPair> {
+  const keys = (await crypto.webcrypto.subtle.generateKey(PROFILES[algorithm].key, true, [
     'sign',
     'verify',
   ])) as CryptoKeyPair;
@@ -155,23 +249,28 @@ export async function generateKeyPair(): Promise<KeyPair> {
   };
 }
 
-export async function importPrivateKey(pem: string): Promise<CryptoKeyPair> {
+/** Imports a PEM private key of either algorithm, with its public half and the algorithm it uses. */
+export async function importPrivateKey(
+  pem: string,
+): Promise<CryptoKeyPair & { algorithm: SignatureAlgorithm }> {
+  const key = crypto.createPrivateKey(pem);
+  const algorithm = algorithmOfKey(key);
+  const alg = PROFILES[algorithm].key;
   const privateKey = await crypto.webcrypto.subtle.importKey(
     'pkcs8',
-    pemToDer(pem),
-    KEY_ALG,
+    key.export({ type: 'pkcs8', format: 'der' }),
+    alg,
     true,
     ['sign'],
   );
-  const jwk = await crypto.webcrypto.subtle.exportKey('jwk', privateKey);
   const publicKey = await crypto.webcrypto.subtle.importKey(
-    'jwk',
-    { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
-    KEY_ALG,
+    'spki',
+    crypto.createPublicKey(key).export({ type: 'spki', format: 'der' }),
+    alg,
     true,
     ['verify'],
   );
-  return { privateKey, publicKey };
+  return { privateKey, publicKey, algorithm };
 }
 
 const toPem = (der: Buffer, label: string): string =>
@@ -179,40 +278,47 @@ const toPem = (der: Buffer, label: string): string =>
     .toString('base64')
     .replace(/(.{64})/g, '$1\n')
     .trimEnd()}\n-----END ${label}-----\n`;
-function pemToDer(pem: string): Buffer {
-  return Buffer.from(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
-}
 
-/** A PEM CSR for the key; the requester's subject is irrelevant because control assigns identities. */
+/** A PEM CSR for the key, signed with its own algorithm; the requester's subject is irrelevant because control assigns identities. */
 export async function createCsr(privateKeyPem: string): Promise<string> {
-  const keys = await importPrivateKey(privateKeyPem);
+  const { algorithm, ...keys } = await importPrivateKey(privateKeyPem);
   const csr = await x509.Pkcs10CertificateRequestGenerator.create({
     name: 'CN=tug',
     keys,
-    signingAlgorithm: SIGNING,
+    signingAlgorithm: PROFILES[algorithm].signing,
   });
   return csr.toString('pem');
 }
 
-/** Parses a CSR, verifies its signature and requires a P-256 key. Returns the key hash and public key. */
+/** A certificate request control refuses: the requester's fault, so control answers 400. */
+export class CsrError extends Error {
+  readonly status = 400;
+}
+
+/**
+ * Parses a CSR, verifies its signature and requires a key of `algorithm`, the algorithm of the CA that will sign it.
+ * Returns the key hash and public key. ML-DSA-65 requests are about 5 KB of PEM, hence the 16 KiB bound.
+ */
 export async function verifyCsr(
   csrPem: unknown,
+  algorithm: SignatureAlgorithm,
 ): Promise<{ keyHash: string; publicKey: CryptoKey }> {
-  if (typeof csrPem !== 'string' || csrPem.length > 8192)
-    throw new Error('csr must be a PEM string');
+  if (typeof csrPem !== 'string' || csrPem.length > 16384)
+    throw new CsrError('csr must be a PEM string');
   let csr: x509.Pkcs10CertificateRequest;
   try {
     csr = new x509.Pkcs10CertificateRequest(csrPem);
   } catch (e) {
-    throw new Error('csr is not a valid PKCS#10 request', { cause: e });
+    throw new CsrError('csr is not a valid PKCS#10 request', { cause: e });
   }
-  if (!(await csr.verify())) throw new Error('csr signature is invalid');
-  const alg = csr.publicKey.algorithm as EcKeyAlgorithm;
-  if (alg.name !== 'ECDSA' || alg.namedCurve !== 'P-256')
-    throw new Error('csr key must be ECDSA P-256');
+  if (!(await csr.verify())) throw new CsrError('csr signature is invalid');
+  if (csrAlgorithm(csr.publicKey.algorithm as KeyAlgorithm) !== algorithm)
+    throw new CsrError(
+      `csr key must be ${algorithmLabel(algorithm)}, the algorithm of control's CA`,
+    );
   return {
     keyHash: hashSpki(new Uint8Array(csr.publicKey.rawData)),
-    publicKey: await csr.publicKey.export(KEY_ALG, ['verify']),
+    publicKey: await csr.publicKey.export(PROFILES[algorithm].key, ['verify']),
   };
 }
 
@@ -235,82 +341,110 @@ export function serverNames(controlUrl: string, extras: string[] = []): SubjectN
 export const namesKey = (names: SubjectNames): string =>
   JSON.stringify([[...names.dns].sort(), [...names.ip].sort()]);
 
-export class Pki {
-  readonly caPem: string;
-  private readonly caCert: x509.X509Certificate;
-  private readonly caKey: CryptoKey;
+/** The CA: its PEM certificate, parsed certificate, signing key and algorithm. */
+interface CaMaterial {
+  pem: string;
+  cert: x509.X509Certificate;
+  key: CryptoKey;
+  algorithm: SignatureAlgorithm;
+}
 
-  private constructor(caPem: string, caCert: x509.X509Certificate, caKey: CryptoKey) {
-    this.caPem = caPem;
-    this.caCert = caCert;
-    this.caKey = caKey;
+const readOptional = (file: string): Promise<string | null> =>
+  fs.readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  });
+
+async function loadCaMaterial(dir: string, keyPem: string, certPem: string): Promise<CaMaterial> {
+  try {
+    const cert = new x509.X509Certificate(certPem);
+    const { privateKey, publicKey, algorithm } = await importPrivateKey(keyPem);
+    const same =
+      hashSpki(new Uint8Array(cert.publicKey.rawData)) ===
+      hashSpki(Buffer.from(await crypto.webcrypto.subtle.exportKey('spki', publicKey)));
+    if (!same) throw new Error('CA key does not match the CA certificate');
+    return { pem: certPem, cert, key: privateKey, algorithm };
+  } catch (e) {
+    throw new Error(
+      `corrupt CA material in ${dir}: ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e },
+    );
+  }
+}
+
+/** A new self-signed CA of `algorithm`, as PEM key and certificate. */
+async function generateCa(algorithm: SignatureAlgorithm): Promise<{ key: string; cert: string }> {
+  const keys = (await crypto.webcrypto.subtle.generateKey(PROFILES[algorithm].key, true, [
+    'sign',
+    'verify',
+  ])) as CryptoKeyPair;
+  const now = Date.now();
+  const cert = await x509.X509CertificateGenerator.createSelfSigned({
+    serialNumber: serial(),
+    name: 'CN=Tug CA',
+    notBefore: new Date(now - BACKDATE_MS),
+    notAfter: new Date(now + CA_LIFETIME_MS),
+    signingAlgorithm: PROFILES[algorithm].signing,
+    keys,
+    extensions: [
+      new x509.BasicConstraintsExtension(true, 0, true),
+      new x509.KeyUsagesExtension(
+        x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,
+        true,
+      ),
+      await x509.SubjectKeyIdentifierExtension.create(keys.publicKey),
+    ],
+  });
+  const pkcs8 = Buffer.from(await crypto.webcrypto.subtle.exportKey('pkcs8', keys.privateKey));
+  return { key: toPem(pkcs8, 'PRIVATE KEY'), cert: cert.toString('pem') };
+}
+
+export class Pki {
+  private readonly ca: CaMaterial;
+
+  private constructor(ca: CaMaterial) {
+    this.ca = ca;
   }
 
+  get caPem(): string {
+    return this.ca.pem;
+  }
+  /** The algorithm of the CA, which every certificate it signs also uses. */
+  get algorithm(): SignatureAlgorithm {
+    return this.ca.algorithm;
+  }
   get caNotAfter(): Date {
-    return this.caCert.notAfter;
+    return this.ca.cert.notAfter;
   }
   get caFingerprint(): string {
-    return hashSpki(new Uint8Array(this.caCert.publicKey.rawData));
+    return hashSpki(new Uint8Array(this.ca.cert.publicKey.rawData));
   }
 
-  /** Loads the CA from `dir`, creating it only when `create` is set and no CA files exist. Corrupt or partial material fails closed. */
-  static async load(dir: string, create: boolean): Promise<Pki> {
+  /**
+   * Loads the CA from `dir`, creating one of `algorithm` only when `create` is set and no CA files exist. Corrupt or
+   * partial material fails closed. An existing CA keeps its algorithm: a control from before 5.0 keeps signing with ECDSA
+   * P-256 until the installation is provisioned again.
+   */
+  static async load(
+    dir: string,
+    create: boolean,
+    options: { algorithm?: SignatureAlgorithm } = {},
+  ): Promise<Pki> {
     const keyFile = path.join(dir, 'ca.key');
     const certFile = path.join(dir, 'ca.crt');
-    const [key, cert] = await Promise.all([
-      fs.readFile(keyFile, 'utf8').catch(() => null),
-      fs.readFile(certFile, 'utf8').catch(() => null),
-    ]);
+    const [key, cert] = await Promise.all([readOptional(keyFile), readOptional(certFile)]);
     if (key === null && cert === null) {
       if (!create)
         throw new Error(
           `control has existing state but its CA is missing from ${dir}; restore pki/ from a backup`,
         );
-      return Pki.create(dir);
+      const generated = await generateCa(options.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM);
+      await writeFileDurable(keyFile, generated.key, 0o600);
+      await writeFileDurable(certFile, generated.cert, 0o644);
+      return Pki.load(dir, false);
     }
     if (key === null || cert === null) throw new Error(`incomplete CA material in ${dir}`);
-    try {
-      const caCert = new x509.X509Certificate(cert);
-      const keys = await importPrivateKey(key);
-      const same =
-        hashSpki(new Uint8Array(caCert.publicKey.rawData)) ===
-        hashSpki(Buffer.from(await crypto.webcrypto.subtle.exportKey('spki', keys.publicKey)));
-      if (!same) throw new Error('CA key does not match the CA certificate');
-      return new Pki(cert, caCert, keys.privateKey);
-    } catch (e) {
-      throw new Error(
-        `corrupt CA material in ${dir}: ${e instanceof Error ? e.message : String(e)}`,
-        { cause: e },
-      );
-    }
-  }
-
-  private static async create(dir: string): Promise<Pki> {
-    const keys = (await crypto.webcrypto.subtle.generateKey(KEY_ALG, true, [
-      'sign',
-      'verify',
-    ])) as CryptoKeyPair;
-    const now = Date.now();
-    const cert = await x509.X509CertificateGenerator.createSelfSigned({
-      serialNumber: serial(),
-      name: 'CN=Tug CA',
-      notBefore: new Date(now - BACKDATE_MS),
-      notAfter: new Date(now + CA_LIFETIME_MS),
-      signingAlgorithm: SIGNING,
-      keys,
-      extensions: [
-        new x509.BasicConstraintsExtension(true, 0, true),
-        new x509.KeyUsagesExtension(
-          x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,
-          true,
-        ),
-        await x509.SubjectKeyIdentifierExtension.create(keys.publicKey),
-      ],
-    });
-    const pkcs8 = Buffer.from(await crypto.webcrypto.subtle.exportKey('pkcs8', keys.privateKey));
-    await writeFileDurable(path.join(dir, 'ca.key'), toPem(pkcs8, 'PRIVATE KEY'), 0o600);
-    await writeFileDurable(path.join(dir, 'ca.crt'), cert.toString('pem'), 0o644);
-    return Pki.load(dir, false);
+    return new Pki(await loadCaMaterial(dir, key, cert));
   }
 
   /** Signs a leaf with an assigned profile. Requester-supplied subjects, SANs, validity and extensions are never used. */
@@ -321,8 +455,9 @@ export class Pki {
     names?: SubjectNames;
     lifetimeMs: number;
   }): Promise<{ cert: string; notAfter: Date }> {
+    const ca = this.ca;
     const now = Date.now();
-    const notAfter = new Date(Math.min(now + options.lifetimeMs, this.caCert.notAfter.getTime()));
+    const notAfter = new Date(Math.min(now + options.lifetimeMs, ca.cert.notAfter.getTime()));
     const san: x509.JsonGeneralName[] = [];
     if (options.uri) san.push({ type: 'url', value: options.uri });
     for (const dns of options.names?.dns ?? []) san.push({ type: 'dns', value: dns });
@@ -330,12 +465,12 @@ export class Pki {
     const cert = await x509.X509CertificateGenerator.create({
       serialNumber: serial(),
       subject: options.kind === 'server' ? 'CN=tug-control' : 'CN=tug-client',
-      issuer: this.caCert.subject,
+      issuer: ca.cert.subject,
       notBefore: new Date(now - BACKDATE_MS),
       notAfter,
-      signingAlgorithm: SIGNING,
+      signingAlgorithm: PROFILES[ca.algorithm].signing,
       publicKey: options.publicKey,
-      signingKey: this.caKey,
+      signingKey: ca.key,
       extensions: [
         new x509.BasicConstraintsExtension(false, undefined, true),
         new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
@@ -348,22 +483,22 @@ export class Pki {
           true,
         ),
         new x509.SubjectAlternativeNameExtension(san, false),
-        await x509.AuthorityKeyIdentifierExtension.create(this.caCert, false),
+        await x509.AuthorityKeyIdentifierExtension.create(ca.cert, false),
       ],
     });
     return { cert: cert.toString('pem'), notAfter };
   }
 
-  /** Verifies a CSR and signs a client certificate naming `uri` for its key. */
+  /** Verifies a CSR, which must carry a key of the CA's algorithm, and signs a client certificate naming `uri` for it. */
   async signClientCsr(csrPem: unknown, uri: string, lifetimeMs: number) {
-    const { keyHash, publicKey } = await verifyCsr(csrPem);
+    const { keyHash, publicKey } = await verifyCsr(csrPem, this.ca.algorithm);
     const { cert, notAfter } = await this.signLeaf({ publicKey, kind: 'client', uri, lifetimeMs });
     return { cert, keyHash, notAfter };
   }
 
   /** A client keypair and certificate for `uri`, for credentials issued on control (operators, enrollment keys, root). */
   async issueClient(uri: string, lifetimeMs: number, url: string) {
-    const keys = await generateKeyPair();
+    const keys = await generateKeyPair(this.ca.algorithm);
     const { cert, notAfter } = await this.signLeaf({
       publicKey: keys.publicKey,
       kind: 'client',
@@ -374,15 +509,17 @@ export class Pki {
     return { credential, keyHash: certKeyHash(cert), notAfter };
   }
 
-  /** The server certificate and key for the given names. */
   get controlName(): string {
     return controlNameFromCa(this.caPem);
   }
 
   /** The server certificate always carries the generated control name, plus the given addresses. */
   async issueServer(addresses: SubjectNames) {
-    const names: SubjectNames = { dns: [this.controlName, ...addresses.dns], ip: addresses.ip };
-    const keys = await generateKeyPair();
+    const names: SubjectNames = {
+      dns: [this.controlName, ...addresses.dns],
+      ip: addresses.ip,
+    };
+    const keys = await generateKeyPair(this.ca.algorithm);
     const { cert, notAfter } = await this.signLeaf({
       publicKey: keys.publicKey,
       kind: 'server',
@@ -420,10 +557,85 @@ export function controlNameFromCa(caPem: string): string {
 }
 
 /**
+ * The hybrid post-quantum key exchange group: X25519 and ML-KEM-768 combined, so a recorded session stays secret unless
+ * both are broken. Recorded traffic to control carries secrets, credentials and images, which makes key exchange the
+ * part of the mTLS port exposed to harvest-now-decrypt-later. tug sets no `ecdhCurve`: OpenSSL 3.5 offers and prefers
+ * this group by default on both sides, and `engines.node` requires Node 24.19, which bundles OpenSSL 3.5 and reports the
+ * negotiated group. A runtime with an older OpenSSL (a Node build linked to a distribution's OpenSSL 3.0, say) silently
+ * falls back to classical X25519 or P-256, which is what `tug doctor` reports.
+ */
+export const HYBRID_KEY_EXCHANGE = 'X25519MLKEM768';
+
+/** The port an `https:` URL names, or 443, as undici and the transport dial it: a URL that names 443 has an empty `port`. */
+export const tlsPort = (url: URL): number => Number(url.port) || 443;
+
+/** Whether the running runtime's TLS stack can negotiate {@link HYBRID_KEY_EXCHANGE}. */
+export function supportsHybridKeyExchange(): boolean {
+  try {
+    tls.createSecureContext({ ecdhCurve: HYBRID_KEY_EXCHANGE });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The Node.js and OpenSSL versions of the running TLS stack, for messages about key exchange. */
+export const tlsRuntimeVersions = (): { node: string; openssl: string } => ({
+  node: process.versions.node,
+  openssl: process.versions.openssl,
+});
+
+/**
+ * The key exchange group a client connection negotiated, such as `X25519MLKEM768` or `X25519`. Null when the runtime does
+ * not say: Node reports hybrid groups from 24.19, and a server-side socket reports nothing.
+ */
+export function negotiatedGroup(socket: tls.TLSSocket): string | null {
+  return (socket.getEphemeralKeyInfo() as { name?: string } | null)?.name ?? null;
+}
+
+/**
+ * Opens one fully verified mTLS connection to control and returns the key exchange group it negotiated. `connectUrl`
+ * changes only where the TCP connection goes, as in {@link clientTlsOptions}.
+ */
+export function probeKeyExchange(
+  credential: Credential,
+  connectUrl?: string,
+  timeoutMs = 10_000,
+): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(connectUrl ?? credential.url);
+    const socket = tls.connect({
+      ...clientTlsOptions(credential),
+      host: url.hostname.replace(/^\[|\]$/g, ''),
+      port: tlsPort(url),
+    });
+    socket.setTimeout(timeoutMs, () =>
+      socket.destroy(new Error(`no TLS answer from ${url.origin}`)),
+    );
+    socket.on('secureConnect', () => {
+      const group = negotiatedGroup(socket);
+      socket.end();
+      resolve(group);
+    });
+    socket.on('error', reject);
+  });
+}
+
+/** Credentials whose keys this runtime has read and matched; weak, so a renewed credential's predecessor is collected. */
+const usableCredentials = new WeakSet<Credential>();
+
+/**
  * TLS client options pinned to the credential's CA. The server is verified by its generated control name, never by the
  * address the connection goes to, so an address override (a tunnel, a private IP, a moved host) keeps full verification.
  */
 export function clientTlsOptions(credential: Credential): tls.ConnectionOptions {
+  // Where every connection to control starts: a runtime that cannot use this credential's keys fails here, in plain words.
+  // A credential that passed once keeps passing for the life of the process: the runtime and the key do not change.
+  if (!usableCredentials.has(credential)) {
+    certificateAlgorithm(credential.ca);
+    assertKeyMatchesCertificate(credential.cert, credential.key);
+    usableCredentials.add(credential);
+  }
   const name = controlNameFromCa(credential.ca);
   return {
     ca: credential.ca,
@@ -489,7 +701,7 @@ export function probeServerCertificate(
     const url = new URL(credential.url);
     const socket = tls.connect({
       host: url.hostname,
-      port: Number(url.port) || 8443,
+      port: tlsPort(url),
       servername: controlNameFromCa(credential.ca),
       ca: credential.ca,
       cert: credential.cert,

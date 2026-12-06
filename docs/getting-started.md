@@ -16,7 +16,7 @@ The steps below explain each command, with the Compose file `tug deploy` reads i
 You need:
 
 - A VPS with a public IP and SSH access as root. Debian, Ubuntu, Fedora or a RHEL-compatible distribution lets tug install Docker for you. On any other distribution, install Docker Engine first.
-- Node.js 22.18 or newer on your computer. Docker is needed there only for `--build-local`.
+- Node.js 24.19 or newer on your computer, for post-quantum key exchange with control and its ML-DSA certificates ([Cryptography](cryptography.md)). Docker is needed there only for `--build-local`.
 - Enough room on the VPS. Setup fails its preflight check with under 2048 MB free under Docker's data root (usually `/var/lib/docker`), and adding the node needs 1024 MB free. About 1 GB of memory runs one small site, and control and the agent share the VPS with your app.
 - Outbound access from the VPS to pull images.
 - TCP 8443 open from your computer and the agent to control, and TCP 8080 open from your computer for this temporary example. Check the provider firewall as well as any host firewall.

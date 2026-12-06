@@ -59,6 +59,23 @@ test('agent identity --current refuses an agent enrolled as another node with a 
     (error: { stderr: string }) => /^error: --current needs a node name/.test(error.stderr),
     'a missing node name is a plain usage error',
   );
+  for (const args of [
+    ['--algorithm'],
+    ['--algorithm', 'rsa'],
+    ['--algorithm', '--current', 'app1'],
+  ])
+    await assert.rejects(
+      run(...args),
+      (error: { code: number; stderr: string }) =>
+        error.code === 1 &&
+        /^error: --algorithm must be ml-dsa-65 or ecdsa-p256/.test(error.stderr),
+      `agent identity ${args.join(' ')} is a plain usage error, never a CSR for the default algorithm`,
+    );
+  assert.match(
+    (await run('--current', 'app1', '--algorithm', 'ml-dsa-65')).stdout,
+    /BEGIN CERTIFICATE REQUEST/,
+    'a valid algorithm prints a CSR',
+  );
 });
 
 test('the control refuses a database from a newer Tug with one plain line and a failing exit', async () => {

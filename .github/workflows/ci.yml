@@ -20,8 +20,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # engines.node is the oldest version; .nvmrc is the one used for development and the other jobs.
-        node: ['22.18.0', 22, 24]
+        # engines.node is the oldest version: the first Node 24 that reports the negotiated TLS group, so tests assert hybrid
+        # post-quantum key exchange. 26 is what the image runs. .nvmrc is the one used for development.
+        node: ['24.19.0', 24, 26]
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup

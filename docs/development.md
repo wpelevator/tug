@@ -1,6 +1,6 @@
 # Development
 
-The source is TypeScript. Development and tests run the `.ts` files directly through Node's built-in type stripping, so there is no build step, but it needs Node >= 22.18 (`engines.node`); development and CI use Node 24 (`.nvmrc`). SQLite uses built-in `node:sqlite`; installation requires no SQLite npm addon, Python or C++ compiler. The module is marked active development on Node 22.18.0 and can emit an experimental warning on supported Node releases; warnings are not globally suppressed. Compilation to `dist/` happens when building the Docker image and when packing the npm package (`prepack`).
+The source is TypeScript. Development and tests run the `.ts` files directly through Node's built-in type stripping, so there is no build step, but it needs Node 24.19 or newer (`engines.node`): the first Node 24 that reports the negotiated TLS group, so the PKI tests assert hybrid post-quantum key exchange. The ML-DSA-65 certificates the tests issue need OpenSSL 3.5 (Node 24.5) and WebCrypto ML-DSA (Node 24.7), which 24.19 also has, with an experimental warning that Node 26 drops. The image runs Node 26 ([Cryptography](cryptography.md#key-exchange)). Development and CI use Node 24 (`.nvmrc`). SQLite uses built-in `node:sqlite`, a release candidate from Node 24.15 that loads without an experimental warning; installation requires no SQLite npm addon, Python or C++ compiler. Compilation to `dist/` happens when building the Docker image and when packing the npm package (`prepack`).
 
 ```bash
 npm install
@@ -33,7 +33,7 @@ Run `npm run test:smoke:image` to build the actual shipped runtime image and exe
 
 ## Continuous integration and releases
 
-`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: typecheck and lint on Node 24 (the version in `.nvmrc`), unit tests and the dist smoke test on the exact minimum Node 22.18.0 and current Node 22 and 24, plus the Docker integration tests (fake VPS containers, registry-free image delivery, plain-address cross-node networking and rolling rollouts) as separate jobs. `.github/workflows/release.yml` versions and publishes; see [Releases](releases.md). Every user-facing change needs a changeset (`npm run changeset`).
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: typecheck and lint on Node 24 (the version in `.nvmrc`), unit tests and the dist smoke test on the exact minimum Node 24.19.0 and current Node 24 and 26, plus the Docker integration tests (fake VPS containers, registry-free image delivery, plain-address cross-node networking and rolling rollouts) as separate jobs. `.github/workflows/release.yml` versions and publishes; see [Releases](releases.md). Every user-facing change needs a changeset (`npm run changeset`).
 
 ### CI caching
 
