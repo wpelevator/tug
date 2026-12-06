@@ -36,20 +36,66 @@ const PROFILES: Record<
 /** The display name of an algorithm, such as `ML-DSA-65`. */
 export const algorithmLabel = (algorithm: SignatureAlgorithm): string => PROFILES[algorithm].label;
 
-function algorithmOfKey(key: crypto.KeyObject): SignatureAlgorithm {
+/**
+ * A runtime whose crypto cannot use ML-DSA keys and certificates: a Node.js older than 24.7, or one linked to an OpenSSL
+ * older than 3.5, such as a distribution's package. It is raised where key material is first needed (connecting to
+ * control, reading a key's algorithm), so every command that does not touch an ML-DSA control keeps working.
+ */
+export class RuntimeSupportError extends Error {}
+
+let mlDsaSupport: boolean | undefined;
+/** Whether this runtime can generate and identify ML-DSA-65 keys. Probed once, on first need. */
+export function runtimeSupportsMlDsa(): boolean {
+  if (mlDsaSupport === undefined)
+    try {
+      mlDsaSupport =
+        crypto.generateKeyPairSync('ml-dsa-65' as never).publicKey.asymmetricKeyType ===
+        'ml-dsa-65';
+    } catch {
+      mlDsaSupport = false;
+    }
+  return mlDsaSupport;
+}
+
+/** The error for key material this runtime cannot read: a plain remedy on a runtime without ML-DSA, else `error` itself. */
+export function explainKeyError(error: unknown, supported: boolean): unknown {
+  if (supported) return error;
+  return new RuntimeSupportError(
+    `this runtime (Node.js ${process.versions.node}, OpenSSL ${process.versions.openssl}) cannot use the ML-DSA keys and certificates of control's CA; run tug on Node.js 24.19 or newer from nodejs.org, whose OpenSSL 3.5 supports them`,
+    { cause: error },
+  );
+}
+
+/** Reads key material, turning a failure on a runtime without ML-DSA into a {@link RuntimeSupportError}. */
+function readingKeys<T>(read: () => T): T {
+  try {
+    return read();
+  } catch (e) {
+    throw explainKeyError(e, runtimeSupportsMlDsa());
+  }
+}
+
+/** The algorithm of a parsed key. A runtime that parses an ML-DSA key without knowing its type reports none. */
+export function algorithmOfKey(
+  key: Pick<crypto.KeyObject, 'asymmetricKeyType' | 'asymmetricKeyDetails'>,
+  supported: () => boolean = runtimeSupportsMlDsa,
+): SignatureAlgorithm {
   if (key.asymmetricKeyType === 'ml-dsa-65') return 'ml-dsa-65';
   if (key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1')
     return 'ecdsa-p256';
-  throw new Error(
+  const unsupported = new Error(
     `unsupported key type ${key.asymmetricKeyType ?? 'unknown'}; tug uses ML-DSA-65 or ECDSA P-256`,
   );
+  throw key.asymmetricKeyType === undefined
+    ? explainKeyError(unsupported, supported())
+    : unsupported;
 }
 /** The signature algorithm of a PEM private key. */
 export const keyAlgorithm = (privateKeyPem: string): SignatureAlgorithm =>
-  algorithmOfKey(crypto.createPrivateKey(privateKeyPem));
+  algorithmOfKey(readingKeys(() => crypto.createPrivateKey(privateKeyPem)));
 /** The algorithm of a certificate's key; for a CA certificate this is also the algorithm everything it signs uses. */
 export const certificateAlgorithm = (certPem: string): SignatureAlgorithm =>
-  algorithmOfKey(new crypto.X509Certificate(certPem).publicKey);
+  algorithmOfKey(readingKeys(() => new crypto.X509Certificate(certPem).publicKey));
 function csrAlgorithm(alg: KeyAlgorithm): SignatureAlgorithm | null {
   if (alg.name === 'ML-DSA-65') return 'ml-dsa-65';
   if (alg.name === 'ECDSA' && alg.namedCurve === 'P-256') return 'ecdsa-p256';
@@ -85,8 +131,12 @@ export interface Credential {
 export const encodeCredential = (credential: Credential): string =>
   Buffer.from(JSON.stringify(credential)).toString('base64url');
 
-/** Validates the shape and the HTTPS origin of an untrusted credential document, and that the key matches the certificate. */
-export function parseCredential(value: unknown): Credential {
+/**
+ * Validates the shape and the HTTPS origin of an untrusted credential document, and that the key matches the certificate.
+ * `verifyKey: false` skips the key check, for a runtime that cannot read the key: {@link clientTlsOptions} raises the
+ * {@link RuntimeSupportError} when the credential is used.
+ */
+export function parseCredential(value: unknown, options: { verifyKey?: boolean } = {}): Credential {
   if (!value || typeof value !== 'object') throw new Error('credential must be a JSON object');
   const c = value as Record<string, unknown>;
   if (c.v !== 1) throw new Error('credential version must be 1');
@@ -98,7 +148,7 @@ export function parseCredential(value: unknown): Credential {
     throw new Error('credential url must be a credential-free https origin');
   if (url.pathname !== '/') throw new Error('credential url must be an origin without a path');
   const credential = c as unknown as Credential;
-  assertKeyMatchesCertificate(credential.cert, credential.key);
+  if (options.verifyKey !== false) assertKeyMatchesCertificate(credential.cert, credential.key);
   return credential;
 }
 
@@ -107,7 +157,7 @@ export function parseCredential(value: unknown): Credential {
  * `tug credential create` prints, whose `credential` field holds the base64url form (so the whole output can be
  * pasted as a CI secret).
  */
-export function decodeCredential(text: string): Credential {
+export function decodeCredential(text: string, options: { verifyKey?: boolean } = {}): Credential {
   const trimmed = text.trim();
   let parsed: unknown;
   try {
@@ -119,15 +169,15 @@ export function decodeCredential(text: string): Credential {
   }
   const wrapped = (parsed as { credential?: unknown } | null)?.credential;
   if (typeof wrapped === 'string' && !('cert' in (parsed as object)))
-    return decodeCredential(wrapped);
-  return parseCredential(parsed);
+    return decodeCredential(wrapped, options);
+  return parseCredential(parsed, options);
 }
 
 export function assertKeyMatchesCertificate(certPem: string, keyPem: string): void {
-  const cert = new crypto.X509Certificate(certPem);
-  const derived = crypto.createPublicKey(crypto.createPrivateKey(keyPem));
-  if (!cert.checkPrivateKey(crypto.createPrivateKey(keyPem)) || !derived)
-    throw new Error('certificate does not match the private key');
+  const matches = readingKeys(() =>
+    new crypto.X509Certificate(certPem).checkPrivateKey(crypto.createPrivateKey(keyPem)),
+  );
+  if (!matches) throw new Error('certificate does not match the private key');
 }
 
 /** SHA-256 of the DER SubjectPublicKeyInfo: the identity a principal is authorized by. */
@@ -576,6 +626,9 @@ export function probeKeyExchange(
  * address the connection goes to, so an address override (a tunnel, a private IP, a moved host) keeps full verification.
  */
 export function clientTlsOptions(credential: Credential): tls.ConnectionOptions {
+  // Where every connection to control starts: a runtime that cannot use this credential's keys fails here, in plain words.
+  certificateAlgorithm(credential.ca);
+  assertKeyMatchesCertificate(credential.cert, credential.key);
   const name = controlNameFromCa(credential.ca);
   return {
     ca: credential.ca,

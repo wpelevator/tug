@@ -5,6 +5,7 @@ import type { Command } from 'commander';
 import { errMessage } from '../../errors.ts';
 import {
   HYBRID_KEY_EXCHANGE,
+  RuntimeSupportError,
   caTrustCode,
   describeCaMismatch,
   probeKeyExchange,
@@ -148,7 +149,10 @@ export function registerObserve(rt: CliRuntime, program: Command): void {
         } catch (error) {
           // Name both fingerprints on a trust mismatch, so the operator can compare the credential with the server in one look.
           const code = caTrustCode(error);
-          if (code && cfg.credential) {
+          if (error instanceof RuntimeSupportError) {
+            // A runtime without ML-DSA reaches no ML-DSA control: report it with the local checks rather than stop.
+            local.push({ name: 'control_connection', ok: false, error: error.message });
+          } else if (code && cfg.credential) {
             let presented: string;
             try {
               const cert = await probeServerCertificate(cfg.credential);

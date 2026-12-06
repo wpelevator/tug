@@ -12,6 +12,9 @@ import {
   Pki,
   BACKDATE_MS,
   CsrError,
+  RuntimeSupportError,
+  algorithmOfKey,
+  explainKeyError,
   certificateAlgorithm,
   keyAlgorithm,
   HYBRID_KEY_EXCHANGE,
@@ -514,6 +517,66 @@ test('a pki directory written by tug 4.1.0 loads as a P-256 CA and signs P-256 c
     (await fs.readdir(dir)).sort().join(','),
     'ca.crt,ca.key',
     'loading an existing CA writes nothing new to the pki directory',
+  );
+});
+
+test('a runtime without ML-DSA gets a plain remedy where key material is read, and other errors stay as they are', () => {
+  const opensslError = Object.assign(new Error('error:1E08010C:DECODER routines::unsupported'), {
+    code: 'ERR_OSSL_UNSUPPORTED',
+  });
+  const explained = explainKeyError(opensslError, false);
+  assert.ok(
+    explained instanceof RuntimeSupportError,
+    'an unsupported runtime gets its own error type',
+  );
+  assert.match(
+    (explained as Error).message,
+    /^this runtime \(Node\.js .+, OpenSSL .+\) cannot use the ML-DSA keys and certificates of control's CA; run tug on Node\.js 24\.19 or newer from nodejs\.org/,
+    'the message names the runtime and the remedy',
+  );
+  assert.equal((explained as Error).cause, opensslError, 'the OpenSSL error is kept as the cause');
+  assert.equal(
+    explainKeyError(opensslError, true),
+    opensslError,
+    'on a runtime with ML-DSA, a key error is a real key error and is not reworded',
+  );
+  assert.throws(
+    () => algorithmOfKey({ asymmetricKeyType: undefined, asymmetricKeyDetails: {} }, () => false),
+    RuntimeSupportError,
+    'Node 22 on OpenSSL 3.5 parses an ML-DSA key without naming its type, which is a runtime limit',
+  );
+  assert.throws(
+    () => algorithmOfKey({ asymmetricKeyType: 'rsa', asymmetricKeyDetails: {} }, () => false),
+    /unsupported key type rsa; tug uses ML-DSA-65 or ECDSA P-256/,
+    'a key type tug never uses is refused as such, whatever the runtime',
+  );
+});
+
+test('a credential can be decoded without its key check, for a runtime that cannot read the key until it connects', async () => {
+  const pki = await Pki.load(await tmp(), true);
+  const { credential } = await pki.issueClient(
+    identityUri('operator', 'o1'),
+    60_000,
+    'https://c.example',
+  );
+  const mismatched = encodeCredential({
+    ...credential,
+    key: (await generateKeyPair()).privateKeyPem,
+  });
+  assert.throws(
+    () => decodeCredential(mismatched),
+    /certificate does not match the private key/,
+    'the key check runs by default',
+  );
+  assert.equal(
+    decodeCredential(mismatched, { verifyKey: false }).url,
+    'https://c.example',
+    'verifyKey: false still checks the shape and returns the credential',
+  );
+  assert.throws(
+    () => clientTlsOptions(decodeCredential(mismatched, { verifyKey: false })),
+    /certificate does not match the private key/,
+    'connecting runs the key check that decoding skipped',
   );
 });
 

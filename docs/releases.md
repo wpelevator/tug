@@ -57,7 +57,7 @@ Control 4.0 reads the database written by 3.x and changes no table. A destinatio
 
 A new control creates an ML-DSA-65 CA, and every certificate it issues carries an ML-DSA-65 key ([Cryptography](cryptography.md#signatures)). An existing control keeps its ECDSA P-256 CA and works as before. 5.0 is a new major, so the CLI, control and agents move together, as for 4.0:
 
-1. Run every CLI, CI runner and laptop on Node 24.19 or newer from nodejs.org. The CLI refuses to start on an older Node. A Node that links an OpenSSL older than 3.5, such as a distribution's package, starts but cannot verify an ML-DSA control, and `tug doctor` reports it.
+1. Run every CLI, CI runner and laptop on Node 24.19 or newer from nodejs.org. An older Node, or one that links an OpenSSL older than 3.5 such as a distribution's package, still runs local commands and still reaches a P-256 control. Connecting to an ML-DSA control fails with a message that names the runtime, and `tug doctor` reports it.
 2. Upgrade with `tug upgrade` from a 5.0 CLI ([Upgrade control and nodes](upgrades.md)), through to the last node. The image runs Node 26.
 
 Upgrading does not change a CA's algorithm, and `tug doctor` warns on a P-256 control. To sign with ML-DSA-65, provision a new installation and move your projects to it ([Move an installation to ML-DSA-65](cryptography.md#move-an-installation-to-ml-dsa-65)).

@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as yaml from 'js-yaml';
-import { decodeCredential } from '../pki.ts';
+import { RuntimeSupportError, decodeCredential } from '../pki.ts';
 import type { Credential } from '../pki.ts';
 import { errMessage } from '../errors.ts';
 import { resolveProject } from './project.ts';
@@ -171,7 +171,15 @@ export async function resolveCliConfig(
   let credential: Credential | undefined;
   if (credentialFile || credentialText)
     try {
-      credential = decodeCredential(credentialText ?? (await fs.readFile(credentialFile!, 'utf8')));
+      const text = credentialText ?? (await fs.readFile(credentialFile!, 'utf8'));
+      try {
+        credential = decodeCredential(text);
+      } catch (e) {
+        // A runtime without ML-DSA still runs every command that does not connect to control; connecting raises this
+        // error again, in plain words (clientTlsOptions).
+        if (!(e instanceof RuntimeSupportError)) throw e;
+        credential = decodeCredential(text, { verifyKey: false });
+      }
     } catch (e) {
       if (!creating)
         throw new Error(
