@@ -1,5 +1,6 @@
 import { connectNodeDb } from './node.ts';
 import type { ConnectDb, Db } from './driver.ts';
+import type { ControlDoctorCheck } from '../doctor.ts';
 export type { Db } from './driver.ts';
 import path from 'node:path';
 import { now } from './row.ts';
@@ -357,3 +358,14 @@ CREATE INDEX IF NOT EXISTS backup_runs_target ON backup_runs(project_id, target,
   const row = db.get('SELECT value FROM meta WHERE key = ?', 'schema_created_at');
   if (!row) db.run('INSERT INTO meta(key,value) VALUES(?,?)', 'schema_created_at', now());
 }
+
+/** `sqlite`: control can query its database. */
+export const controlDoctorChecks: ControlDoctorCheck[] = [
+  {
+    name: 'sqlite',
+    run: async ({ db }) => ({
+      ok: true,
+      value: db.get<{ count: number }>('SELECT COUNT(*) AS count FROM projects')!.count,
+    }),
+  },
+];

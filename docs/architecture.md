@@ -44,6 +44,7 @@ The [README](https://github.com/wpelevator/tug/blob/main/README.md#how-it-works)
 | `compose/` | Compose validation and desired-state building, the native Compose reader (with the optional `docker compose config` path) and the `x-tug` editor schema. |
 | `protocol.ts`, `pki.ts`, `transport.ts`, `roles.ts` | The wire contract, certificates and identities, the pinned mTLS client and the credential roles and name patterns. |
 | `docker-api.ts`, `container-spec.ts`, `ingress.ts`, `node-address.ts` | The Docker Engine client, container definitions, the Caddy edge and node address validation. |
+| `doctor.ts` | The `tug doctor` check type, the runner and the context each side gives its checks ([Doctor checks](#doctor-checks)). |
 | `files.ts`, `errors.ts`, `duration.ts` | Small helpers named for what they do. There is no `util` file: a new helper goes in the domain that uses it or in a file named for its concern. |
 
 The rule is that `cli/`, `control/` and `agent/` may import domain modules and themselves but never one another, and domain modules never import a role. `cli.ts` imports no other role and `main.ts` imports no CLI code. Runtime imports (everything except `import type`) contain no cycles. `src/architecture.test.ts` enforces this, including dynamic `import()` calls, and also fails when a new top-level folder appears, so a catch-all folder cannot creep in. Unit tests sit next to the module they test; tests that span modules (`docs.examples`, `package`, `main`) stay at the top.
@@ -55,6 +56,25 @@ Nothing in `src/cli/` reads the process it runs in. A command receives a `CliRun
 What a run remembers (`--verbose`, whether work has started, the resolved configuration, the controls whose version was already checked, the running progress display) is `rt.state`, created with the runtime. No module keeps state between runs, so one process can run any number of commands, one after another or at the same time, and a run never has to be reset.
 
 `src/cli.ts` builds the runtime of the real process (`processRuntime`) and calls `runCli(argv, rt)` from `src/cli/program.ts`, which builds the command tree for that run, loads only the module of the command the arguments name and returns the exit code. A test builds a runtime from plain objects (`tests/cli-runtime.ts`) and calls the same function, so it exercises the real parser and handlers without a child process and without patching a global. ESLint rejects `process`, `console` and `os.homedir` in `src/cli/` outside `runtime.ts`, so the boundary holds as the CLI grows. The same configuration rejects `child_process` imports in `src/cli/` outside `process.ts` and `commands/host.ts` (and `config.ts`, which runs git), so every ssh goes through `runStep`, `runCapture`, `runLocal` or the host probes, which turn a host key refusal into the `ssh-keygen -R` remedy; `src/cli/runtime-boundary.test.ts` checks the rule. Shared domain modules (`images/`, `compose/`, `transport.ts`) take an explicit `env` or version where the CLI passes one and otherwise default to the process, because the control plane and the agent use them too. Time (`Date.now`) and the temporary directory are not part of the boundary.
+
+## Doctor checks
+
+`tug doctor` prints three lists: checks on the machine running the CLI, the checks control runs for `GET /api/v1/diagnostics`, and with `--nodes` the host checks each agent runs. The module that owns what a check looks at defines the check, so adding or removing a module never means editing the doctor command, the diagnostics route or the agent's command handler.
+
+A module exports its checks under a name that says where they run:
+
+| Export | Runs | Gets | Listed in |
+| --- | --- | --- | --- |
+| `localDoctorChecks` | On the CLI's machine | `capture`, which runs a local command, and the credential and control URL | `src/cli/doctor-checks.ts` |
+| `connectionDoctorChecks` | On the CLI's machine, when the diagnostics request fails | The error and the same context | `src/cli/doctor-checks.ts` |
+| `controlDoctorChecks` | On control | The database, PKI, data directory, Docker client, `TUG_STALE_SECONDS` and the port probe | `src/control/doctor-checks.ts` |
+| `nodeDoctorChecks` | On each agent | The Docker client and the state directory | `src/agent/doctor-checks.ts` |
+
+A check has a `name`, which the report prints, an optional `applies`, which leaves the check out where it has nothing to look at (the ingress checks on an installation with no ingress node), and `run`, which returns `ok` and the fields the report shows. `runDoctorChecks` in `src/doctor.ts` runs a list in its order and turns a throw into a failed check with the error's message, so one broken check never hides the others. The CLI starts its checks together, so the key exchange probe's wait on an unreachable control overlaps the rest, while control and agents run theirs one after another. A connection check returns null for an error it does not recognize, and `tug doctor` fails with the error when no check explains it.
+
+Each list imports its modules explicitly instead of collecting registrations at import time, because the CLI loads only the module of the command it runs. `src/doctor-checks.test.ts` scans `src/` for the four exports and fails when a module's checks are missing from the list for their side. It also pins the order of each list, which is the order the report prints.
+
+To add a check, export it from the module that owns what it checks, under the name for where it runs, and add that module to the list at the position the report should show it. Return the fields `formatDoctor` in `src/cli/observe-format.ts` prints, and keep the shape of a check that already exists: control and agents answer CLIs of other versions.
 
 ## Desired state and reconciliation
 

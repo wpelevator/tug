@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startMtlsControl } from '../../tests/helpers.ts';
 import { execCli } from '../../tests/cli-inprocess.ts';
-import { keyExchangeCheck } from './commands/observe.ts';
+import { keyExchangeCheck } from '../pki.ts';
 
 test('doctor waits for the node diagnostic instead of returning the queued command id', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-doctor-'));
@@ -128,7 +128,6 @@ test('the key_exchange check passes any ML-KEM group, fails a classical one and 
   assert.deepEqual(
     keyExchangeCheck({ negotiated: 'X25519MLKEM768', supported: true, versions }),
     {
-      name: 'key_exchange',
       ok: true,
       output: 'X25519MLKEM768 with control (Node 24.19.0, OpenSSL 3.5.4)',
     },
@@ -163,7 +162,6 @@ test('the key_exchange check passes any ML-KEM group, fails a classical one and 
   assert.deepEqual(
     keyExchangeCheck({ negotiated: undefined, supported: true, versions }),
     {
-      name: 'key_exchange',
       ok: true,
       skipped:
         'not verified: control unreachable; this machine offers X25519MLKEM768 (Node 24.19.0, OpenSSL 3.5.4)',

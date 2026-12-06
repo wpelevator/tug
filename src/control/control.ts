@@ -89,19 +89,19 @@ import {
   SERVER_LIFETIME_MS,
   encodeCredential,
   identityUri,
-  namesKey,
   parseIdentityUri,
   peerIdentity,
   serverNames,
-  writeFileDurable,
 } from '../pki.ts';
-import { EXPIRY_WARN_DAYS, certificateExpiry, diagnoseNode, nodeStatus } from './diagnostics.ts';
-import { serverTlsOptions } from './tls-server.ts';
-import { isNodeHost, isPort, isPublicAddress } from '../node-address.ts';
+import { nodeStatus } from './diagnostics.ts';
+import { ensureServerCredential, serverTlsOptions } from './tls-server.ts';
+import { ingressTlsReport } from './ingress-status.ts';
+import { controlCheckFailed, runDoctorChecks } from '../doctor.ts';
+import { controlChecks } from './doctor-checks.ts';
+import { isNodeHost, isPort } from '../node-address.ts';
 import { EdgeChecks } from '../edge-check.ts';
-import { collectResources, ownContainer } from '../host-resources.ts';
-import { INGRESS_PORTS, describeClosedPort, probeTcpPort } from './port-probe.ts';
-import type { PortProbe } from './port-probe.ts';
+import { probeTcpPort } from './port-probe.ts';
+import type { PortProbe } from '../doctor.ts';
 import {
   ASK_PORT,
   CADDY_ADMIN_PORT,
@@ -336,10 +336,6 @@ const DESTINATION_CHECK_STALL_MS = 45_000;
 const DESTINATION_CHECK_LIMIT_MS = 4 * 60_000;
 /** A node that has not answered its `backup.check` after this long is reported as `timeout`: it may be finishing a backup first. */
 const DESTINATION_CHECK_NODE_LIMIT_MS = 3 * 60_000;
-/** How long a host may lack a certificate, pending or failing its first attempts, before `tug doctor` fails: DNS and port 80 can lag a new domain. */
-const PENDING_TLS_GRACE_MS = 10 * 60_000;
-/** How long `doctor` waits for a TCP connect to an ingress node's port 80 or 443 before calling it unanswered. */
-const PORT_PROBE_TIMEOUT_MS = 3000;
 
 function parseLiveRequest(value: unknown): LiveRequest {
   if (objectFrame(value) && value.operation === 'ingress-logs') {
@@ -3589,7 +3585,7 @@ export async function createApp(
     res.json({ ok: true });
   });
   api('get', '/api/v1/domains', queryProject, async (req, res) => {
-    const tlsReport = ingressTlsReport();
+    const tlsReport = ingressTlsReport(db);
     return isReservedProject(String(req.query.project || 'site'))
       ? res.status(400).json({ error: 'project names starting with _ are reserved' })
       : res.json({
@@ -5656,30 +5652,8 @@ export async function createApp(
     const cmdId = queueCommand(node.id, project, 'logs.fetch', { project, service, tail });
     res.json({ commandId: cmdId, nodeId: node.id });
   });
-  /** Each enabled ingress node's last report of per-host TLS state; `tls` is absent for an agent that predates it. */
-  function ingressTlsReport() {
-    return db
-      .all<Pick<NodeRow, 'name' | 'ingress_status_json'>>(
-        'SELECT name,ingress_status_json FROM nodes WHERE ingress=1 AND disabled_at IS NULL ORDER BY name',
-      )
-      .map((n) => {
-        const status = n.ingress_status_json
-          ? (JSON.parse(n.ingress_status_json) as {
-              state?: string;
-              reportedAt?: string;
-              tls?: IngressHostTls[];
-            })
-          : undefined;
-        return {
-          node: n.name,
-          state: status?.state ?? 'unreported',
-          reportedAt: status?.reportedAt ?? null,
-          tls: status?.tls ?? null,
-        };
-      });
-  }
   api('get', '/api/v1/ingress/tls', null, async (_req, res) =>
-    res.json({ nodes: ingressTlsReport() }),
+    res.json({ nodes: ingressTlsReport(db) }),
   );
   api('post', '/api/v1/ingress/logs', null, async (req, res) => {
     const name = String(req.body.node || '');
@@ -5841,7 +5815,7 @@ export async function createApp(
     const deployments = projectScope(req.actor!, 'project_id');
     const statuses = projectScope(req.actor!, 's.project_id');
     const tlsGaps = new Map(
-      ingressTlsReport()
+      ingressTlsReport(db)
         .filter((n) => n.tls)
         .map((n) => [n.node, n.tls!.filter((c) => c.state !== 'issued').length]),
     );
@@ -5920,166 +5894,22 @@ export async function createApp(
       cursor,
     });
   });
-  api('get', '/api/v1/diagnostics', null, async (req, res) => {
-    const checks: { name: string; ok: boolean; [key: string]: unknown }[] = [];
-    async function check(name: string, fn: () => Promise<Record<string, unknown>>) {
-      try {
-        checks.push({ name, ok: true, ...(await fn()) });
-      } catch (e) {
-        checks.push({ name, ok: false, error: errMessage(e) });
-      }
-    }
-    await check('sqlite', async () => ({
-      value: db.get<{ count: number }>('SELECT COUNT(*) AS count FROM projects')!.count,
-    }));
-    await check('certificates', async () => {
-      const nowMs = Date.now();
-      const ca = certificateExpiry(pki.caNotAfter, nowMs, EXPIRY_WARN_DAYS.ca);
-      const saved = JSON.parse(
-        await fs.readFile(path.join(DATA_DIR, 'pki', 'server.json'), 'utf8'),
-      );
-      const server = certificateExpiry(
-        new Date(new crypto.X509Certificate(saved.cert).validTo),
-        nowMs,
-        EXPIRY_WARN_DAYS.server,
-      );
-      const problems = [
-        ...(ca.state === 'expired'
-          ? ['the control CA has expired; see the CA-loss recovery runbook']
-          : []),
-        ...(server.state === 'expired' ? ['the control server certificate has expired'] : []),
-      ];
-      const warnings = [
-        ...(ca.state === 'expiring'
-          ? [
-              `the control CA expires in ${ca.daysLeft} days; provision a new installation before then, since a CA cannot be rotated`,
-            ]
-          : []),
-        ...(server.state === 'expiring'
-          ? [`the server certificate expires in ${server.daysLeft} days and has not renewed`]
-          : []),
-        // An installation from before 5.0: it keeps working, and a new installation is how it moves to ML-DSA-65.
-        ...(pki.algorithm === 'ecdsa-p256'
-          ? [
-              'the control CA signs with ECDSA P-256, which a future quantum computer can forge; provision a new installation to sign with ML-DSA-65 (see docs/cryptography.md)',
-            ]
-          : []),
-      ];
-      return {
-        ok: problems.length === 0,
-        algorithm: pki.algorithm,
-        ca,
-        server,
-        ...(problems.length && { error: problems.join('; ') }),
-        ...(warnings.length && { warnings }),
-      };
-    });
-    await check('nodes', async () => {
-      const nowMs = Date.now();
-      const staleSeconds = Number(process.env.TUG_STALE_SECONDS || 60);
-      const nodes = db
-        .all<NodeRow>('SELECT * FROM nodes ORDER BY name')
-        .map((n) => diagnoseNode(n, nowMs, staleSeconds));
-      const problems = nodes.flatMap((n) => n.problems.map((p) => `${n.name}: ${p}`));
-      const warnings = nodes.flatMap((n) => n.warnings.map((w) => `${n.name}: ${w}`));
-      return {
-        ok: problems.length === 0,
-        nodes: nodes.map(({ problems: _p, warnings: _w, ...rest }) => rest),
-        ...(problems.length && { error: problems.join('; ') }),
-        ...(warnings.length && { warnings }),
-      };
-    });
-    await check('master_key', async () => ({ configured: Boolean(masterKey) }));
-    await check('docker', async () => ({ output: (await docker.version()).Version }));
-    const ingressNodes = db.all<Pick<NodeRow, 'name' | 'ingress_status_json'>>(
-      'SELECT name,ingress_status_json FROM nodes WHERE ingress=1',
+  api('get', '/api/v1/diagnostics', null, async (_req, res) => {
+    const checks = await runDoctorChecks(
+      controlChecks,
+      {
+        db,
+        pki,
+        dataDir: DATA_DIR,
+        docker,
+        masterKeyConfigured: Boolean(masterKey),
+        staleSeconds: Number(process.env.TUG_STALE_SECONDS || 60),
+        probePort: options.probePort ?? probeTcpPort,
+      },
+      controlCheckFailed,
     );
-    if (ingressNodes.length) {
-      await check('ingress', async () => {
-        const bad = ingressNodes
-          .filter(
-            (n) =>
-              (n.ingress_status_json ? JSON.parse(n.ingress_status_json).state : 'unreported') !==
-              'serving',
-          )
-          .map((n) => n.name);
-        if (bad.length) throw new Error(`ingress nodes not serving: ${bad.join(', ')}`);
-        // A host that never got a certificate leaves its site returning a TLS error while everything reads serving.
-        const stuck = ingressTlsReport().flatMap(({ node, tls }) =>
-          (tls ?? [])
-            .filter(
-              (c) =>
-                c.state !== 'issued' && Date.now() - Date.parse(c.since) > PENDING_TLS_GRACE_MS,
-            )
-            .map((c) => `${c.host} on ${node} (${c.state}${c.error ? `: ${c.error}` : ''})`),
-        );
-        if (stuck.length) throw new Error(`no certificate for: ${stuck.join('; ')}`);
-        return { nodes: ingressNodes.map((n) => n.name) };
-      });
-    }
-    if (ingressNodes.length) await check('ingress_ports', ingressPortsCheck);
-    await check('resources', async () => {
-      const self = await ownContainer(docker, 'tug-control-control-1');
-      return {
-        resources: await collectResources(docker, {
-          diskPath: DATA_DIR,
-          containers: self ? [{ id: self, label: self }] : [],
-        }),
-      };
-    });
     res.json({ ok: checks.every((c) => c.ok), checks });
   });
-  /**
-   * Opens a TCP connection from control to ports 80 and 443 on each online ingress node's address. This tests the
-   * path from control, which is the node's inter-node address and may be private, so it finds host firewalls
-   * but not a provider firewall that only filters the public address. It sends no data and changes nothing.
-   */
-  async function ingressPortsCheck(): Promise<Record<string, unknown>> {
-    const probe = options.probePort ?? probeTcpPort;
-    const staleSeconds = Number(process.env.TUG_STALE_SECONDS || 60);
-    const rows = db.all<NodeRow>(
-      'SELECT * FROM nodes WHERE ingress=1 AND disabled_at IS NULL ORDER BY name',
-    );
-    const problems: string[] = [];
-    const warnings: string[] = [];
-    const nodes = await Promise.all(
-      rows.map(async (n) => {
-        if (!n.address) {
-          warnings.push(
-            `${n.name}: no address is set, so ports 80 and 443 were not probed; set one with tug node address ${n.name} --to <address>`,
-          );
-          return { name: n.name, probed: false };
-        }
-        if (nodeStatus(n, Date.now(), staleSeconds) !== 'online') {
-          warnings.push(`${n.name}: not reporting, so ports 80 and 443 were not probed`);
-          return { name: n.name, address: n.address, probed: false };
-        }
-        const ports = await Promise.all(
-          INGRESS_PORTS.map(async (port) => ({
-            port,
-            state: await probe(n.address!, port, PORT_PROBE_TIMEOUT_MS),
-          })),
-        );
-        for (const { port, state } of ports)
-          if (state !== 'open') problems.push(describeClosedPort(n.name, n.address!, port, state));
-        return {
-          name: n.name,
-          address: n.address,
-          scope: isPublicAddress(n.address) ? 'public' : 'private',
-          probed: true,
-          ports,
-        };
-      }),
-    );
-    const probed = nodes.filter((n) => n.probed).map((n) => n.name);
-    return {
-      ok: problems.length === 0,
-      nodes,
-      ...(!problems.length && probed.length && { output: `80, 443 open on ${probed.join(', ')}` }),
-      ...(problems.length && { error: problems.join('; ') }),
-      ...(warnings.length && { warnings }),
-    };
-  }
   api('post', '/api/v1/diagnostics/nodes', null, async (req, res) => {
     const nodes = req.body.node
       ? db.all<Pick<NodeRow, 'id'>>(
@@ -6630,39 +6460,6 @@ export function attachAgentStream(app: express.Express, server: http.Server | ht
     runtime.watch.closeAll();
     wss.close();
   });
-}
-
-/** Loads the persisted server credential, or issues one when it is missing, for different names or two thirds expired. */
-async function ensureServerCredential(
-  pki: Pki,
-  dir: string,
-  names: ReturnType<typeof serverNames>,
-  force = false,
-): Promise<{ cert: string; key: string; renewed: boolean }> {
-  const file = path.join(dir, 'pki', 'server.json');
-  try {
-    const saved = JSON.parse(await fs.readFile(file, 'utf8')) as {
-      cert: string;
-      key: string;
-      names: string;
-    };
-    const x = new (await import('node:crypto')).X509Certificate(saved.cert);
-    const lifetime = Date.parse(x.validTo) - Date.parse(x.validFrom);
-    const age = Date.now() - Date.parse(x.validFrom);
-    const signedByCa = x.verify(
-      new (await import('node:crypto')).X509Certificate(pki.caPem).publicKey,
-    );
-    if (!force && signedByCa && saved.names === namesKey(names) && age < (lifetime * 2) / 3)
-      return { cert: saved.cert, key: saved.key, renewed: false };
-  } catch {
-    /* Missing or unreadable: issue a new one. */
-  }
-  const issued = await pki.issueServer(names);
-  await writeFileDurable(
-    file,
-    JSON.stringify({ cert: issued.cert, key: issued.key, names: namesKey(names) }),
-  );
-  return { cert: issued.cert, key: issued.key, renewed: true };
 }
 
 /**

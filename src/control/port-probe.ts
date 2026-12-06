@@ -1,8 +1,9 @@
 import net from 'node:net';
-
-/** What a TCP connect to a port returned. `open`: accepted. `timeout`: no answer. `refused`: actively rejected. `unreachable`: no route or host prohibited. */
-export type PortState = 'open' | 'timeout' | 'refused' | 'unreachable';
-export type PortProbe = (host: string, port: number, timeoutMs: number) => Promise<PortState>;
+import type { NodeRow } from '../db/db.ts';
+import type { ControlDoctorCheck, PortProbe, PortState } from '../doctor.ts';
+import { isPublicAddress } from '../node-address.ts';
+import { nodeStatus } from './diagnostics.ts';
+import { hasIngressNodes } from './ingress-status.ts';
 
 /**
  * Opens a TCP connection and closes it at once, sending nothing. A host firewall that drops packets shows as
@@ -42,3 +43,64 @@ export function describeClosedPort(
     return `${where} is unreachable: a host firewall (firewalld rejects with host-prohibited) or a provider firewall is likely blocking it; ${FIREWALL_REMEDY}`;
   return `${where} did not answer: a host firewall (ufw drops packets by default) or a provider firewall is likely blocking it; ${FIREWALL_REMEDY}`;
 }
+
+/** How long `doctor` waits for a TCP connect to an ingress node's port 80 or 443 before calling it unanswered. */
+const PORT_PROBE_TIMEOUT_MS = 3000;
+
+/**
+ * `ingress_ports`: opens a TCP connection from control to ports 80 and 443 on each online ingress node's address.
+ * This tests the path from control, which is the node's inter-node address and may be private, so it finds host
+ * firewalls but not a provider firewall that only filters the public address. It sends no data and changes nothing.
+ */
+export const controlDoctorChecks: ControlDoctorCheck[] = [
+  {
+    name: 'ingress_ports',
+    applies: ({ db }) => hasIngressNodes(db),
+    run: async ({ db, staleSeconds, probePort }) => {
+      const rows = db.all<NodeRow>(
+        'SELECT * FROM nodes WHERE ingress=1 AND disabled_at IS NULL ORDER BY name',
+      );
+      const problems: string[] = [];
+      const warnings: string[] = [];
+      const nodes = await Promise.all(
+        rows.map(async (n) => {
+          if (!n.address) {
+            warnings.push(
+              `${n.name}: no address is set, so ports 80 and 443 were not probed; set one with tug node address ${n.name} --to <address>`,
+            );
+            return { name: n.name, probed: false };
+          }
+          if (nodeStatus(n, Date.now(), staleSeconds) !== 'online') {
+            warnings.push(`${n.name}: not reporting, so ports 80 and 443 were not probed`);
+            return { name: n.name, address: n.address, probed: false };
+          }
+          const ports = await Promise.all(
+            INGRESS_PORTS.map(async (port) => ({
+              port,
+              state: await probePort(n.address!, port, PORT_PROBE_TIMEOUT_MS),
+            })),
+          );
+          for (const { port, state } of ports)
+            if (state !== 'open')
+              problems.push(describeClosedPort(n.name, n.address!, port, state));
+          return {
+            name: n.name,
+            address: n.address,
+            scope: isPublicAddress(n.address) ? 'public' : 'private',
+            probed: true,
+            ports,
+          };
+        }),
+      );
+      const probed = nodes.filter((n) => n.probed).map((n) => n.name);
+      return {
+        ok: problems.length === 0,
+        nodes,
+        ...(!problems.length &&
+          probed.length && { output: `80, 443 open on ${probed.join(', ')}` }),
+        ...(problems.length && { error: problems.join('; ') }),
+        ...(warnings.length && { warnings }),
+      };
+    },
+  },
+];

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { format } from 'node:util';
 import type { Readable, Writable } from 'node:stream';
 import type { ResolvedCliConfig } from './config.ts';
+import type { LocalDoctorCheck } from '../doctor.ts';
 import type { Progress } from './progress.ts';
 
 // The CLI's boundary with the process it runs in. Everything in src/cli that would otherwise read `process.env`,
@@ -116,3 +117,14 @@ export function resolvePath(rt: CliRuntime, file: string): string {
 export function markWorkStarted(rt: CliRuntime): void {
   rt.state.workStarted = true;
 }
+
+/** `node`: the version of `node` on PATH, which can differ from the runtime running tug. */
+export const localDoctorChecks: LocalDoctorCheck[] = [
+  {
+    name: 'node',
+    run: async ({ capture }) => ({
+      ok: true,
+      output: (await capture('node', ['--version'])).trim(),
+    }),
+  },
+];

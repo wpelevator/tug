@@ -1,6 +1,8 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import type { ContainerStats, DockerApi } from './docker-api.ts';
+import type { ControlDoctorCheck, NodeDoctorCheck } from './doctor.ts';
+import { CADDY_CONTAINER, isIngressNode } from './ingress.ts';
 
 /** What `tug doctor` shows for host resources; every field is absent when it cannot be read on this platform. */
 export interface HostResources {
@@ -123,3 +125,38 @@ export async function ownContainer(
   }
   return undefined;
 }
+
+/** `resources`: control's load, memory, data disk and container usage. It reports values and never fails. */
+export const controlDoctorChecks: ControlDoctorCheck[] = [
+  {
+    name: 'resources',
+    run: async ({ docker, dataDir }) => {
+      const self = await ownContainer(docker, 'tug-control-control-1');
+      return {
+        ok: true,
+        resources: await collectResources(docker, {
+          diskPath: dataDir,
+          containers: self ? [{ id: self, label: self }] : [],
+        }),
+      };
+    },
+  },
+];
+
+/** `host.resources`: the node's load, memory, state disk and the agent's and Caddy's usage. It never fails. */
+export const nodeDoctorChecks: NodeDoctorCheck[] = [
+  {
+    name: 'host.resources',
+    run: async ({ docker, stateDir }) => {
+      const containers: { id: string; label: string }[] = [];
+      const self = await ownContainer(docker, 'tug-agent');
+      if (self) containers.push({ id: self, label: self });
+      if (await isIngressNode(stateDir))
+        containers.push({ id: CADDY_CONTAINER, label: CADDY_CONTAINER });
+      return {
+        ok: true,
+        resources: await collectResources(docker, { diskPath: stateDir, containers }),
+      };
+    },
+  },
+];

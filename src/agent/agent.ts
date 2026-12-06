@@ -33,9 +33,9 @@ import {
   networkName,
   volumeName,
 } from '../container-spec.ts';
-import { API_VERSION, DockerEngine, collectLogs, isNotFound } from '../docker-api.ts';
+import { DockerEngine, collectLogs, isNotFound } from '../docker-api.ts';
 import { DockerEventWatcher } from './docker-events.ts';
-import type { ContainerSummary, DockerApi } from '../docker-api.ts';
+import type { DockerApi } from '../docker-api.ts';
 import type { PortBind } from '../compose/compose.ts';
 import { JobRunner, defaultJobConcurrency } from './jobs.ts';
 import {
@@ -76,7 +76,8 @@ import { openAgentDb } from '../db/db.ts';
 import type { AppliedStateRow, Db, EventStateRow } from '../db/db.ts';
 import type { HttpClient } from './runners.ts';
 import { CADDY_CONTAINER, reconcileIngress, removeIngress } from '../ingress.ts';
-import { collectResources, ownContainer } from '../host-resources.ts';
+import { nodeCheckFailed, runDoctorChecks } from '../doctor.ts';
+import { nodeChecks } from './doctor-checks.ts';
 import { createTlsMonitor } from '../ingress-tls.ts';
 import { createLogger } from '../logger.ts';
 import type { TlsMonitor } from '../ingress-tls.ts';
@@ -854,81 +855,6 @@ function describeHealthCheck(health: HealthCheck, probed?: string): string {
 
 export { parseDuration };
 
-export interface PublicListener {
-  project: string;
-  container: string;
-  listen: string;
-}
-
-/** Containers of Tug projects (`projects`) that publish a port on all interfaces or on a public IP. */
-export function publicListeners(
-  containers: ContainerSummary[],
-  projects: readonly string[],
-): PublicListener[] {
-  const out: PublicListener[] = [];
-  for (const c of containers) {
-    const project = c.Labels?.['tug.project'];
-    if (!project || !projects.includes(project)) continue;
-    for (const p of c.Ports || []) {
-      if (!p.PublicPort || !p.IP || !isPublicAddress(p.IP)) continue;
-      const host = p.IP.includes(':') ? `[${p.IP}]` : p.IP;
-      out.push({
-        project,
-        container: (c.Names?.[0] || c.Id).replace(/^\//, ''),
-        listen: `${host}:${p.PublicPort}->${p.PrivatePort}/${p.Type}`,
-      });
-    }
-  }
-  return out;
-}
-
-/** `ports.public` diagnostic: a warning, not a failure, since an operator may publish on purpose with an explicit host IP. */
-async function publicPortsCheck(ctx: AgentContext): Promise<DiagnosticCheck> {
-  try {
-    const projects = await fs
-      .readdir(path.join(ctx.stateDir, 'projects'))
-      .catch(() => [] as string[]);
-    const containers = await ctx.docker.listContainers({ label: ['tug.project'] }, false);
-    const listeners = publicListeners(containers, projects);
-    const stdout = listeners.map((l) => `${l.project}\t${l.container}\t${l.listen}`).join('\n');
-    return listeners.length
-      ? {
-          name: 'ports.public',
-          ok: true,
-          stdout: stdout.slice(-4000),
-          warning: `${listeners.length} published port${listeners.length === 1 ? ' of Tug projects listens' : 's of Tug projects listen'} on a public address; bind them to 127.0.0.1 or a private node address unless that is intended`,
-        }
-      : {
-          name: 'ports.public',
-          ok: true,
-          stdout: 'no Tug project container listens on a public address',
-        };
-  } catch (e) {
-    return { name: 'ports.public', ok: false, error: errMessage(e).slice(-4000) };
-  }
-}
-
-/** Read-only host resources for `tug doctor`; it reports values and never fails the diagnostics. */
-async function resourcesCheck(ctx: AgentContext): Promise<DiagnosticCheck> {
-  const containers: { id: string; label: string }[] = [];
-  const self = await ownContainer(ctx.docker, 'tug-agent');
-  if (self) containers.push({ id: self, label: self });
-  const ingress = await fs.stat(path.join(ctx.stateDir, 'ingress')).then(
-    () => true,
-    () => false,
-  );
-  if (ingress) containers.push({ id: CADDY_CONTAINER, label: CADDY_CONTAINER });
-  return {
-    name: 'host.resources',
-    ok: true,
-    resources: await collectResources(ctx.docker, { diskPath: ctx.stateDir, containers }),
-  };
-}
-
-const MIN_API_VERSION = API_VERSION.replace(/^v/, '');
-/** The minor number of an Engine API version such as `1.41`; 0 when unparseable. */
-const apiMinor = (version: string | undefined): number => Number(version?.split('.')[1]) || 0;
-
 export async function executeCommand(
   command: Command,
   ctx: AgentContext = defaultContext(),
@@ -938,58 +864,11 @@ export async function executeCommand(
       ? JSON.parse(command.payload_json || '{}')
       : command.payload || {};
   if (command.type === 'diagnostics.run') {
-    const checks: DiagnosticCheck[] = [];
-    const daemon: [string, () => Promise<string>][] = [
-      ['docker.info', async () => JSON.stringify(await ctx.docker.info(), null, 2)],
-      [
-        'docker.version',
-        async () => {
-          const version = await ctx.docker.version();
-          if (apiMinor(version.ApiVersion) < apiMinor(MIN_API_VERSION))
-            throw new Error(
-              `Docker Engine API ${version.ApiVersion} is older than the ${MIN_API_VERSION} the agent needs (Docker 20.10+)`,
-            );
-          return JSON.stringify(version, null, 2);
-        },
-      ],
-    ];
-    for (const [name, fn] of daemon) {
-      try {
-        checks.push({ name, ok: true, stdout: (await fn()).slice(-4000), stderr: '' });
-      } catch (e) {
-        checks.push({ name, ok: false, error: errMessage(e).slice(-4000) });
-      }
-    }
-    const extra: [string, () => Promise<{ out: string; err: string }>][] = [];
-    if (
-      await fs.stat(path.join(ctx.stateDir, 'ingress')).then(
-        () => true,
-        () => false,
-      )
-    ) {
-      extra.push([
-        'ingress.caddy',
-        async () => ({
-          out: String((await ctx.docker.inspectContainer(CADDY_CONTAINER)).State?.Status),
-          err: '',
-        }),
-      ]);
-    }
-    for (const [name, fn] of extra) {
-      try {
-        const result = await fn();
-        checks.push({
-          name,
-          ok: true,
-          stdout: result.out.slice(-4000),
-          stderr: result.err.slice(-4000),
-        });
-      } catch (e) {
-        checks.push({ name, ok: false, error: errMessage(e).slice(-4000) });
-      }
-    }
-    checks.push(await publicPortsCheck(ctx));
-    checks.push(await resourcesCheck(ctx));
+    const checks: DiagnosticCheck[] = await runDoctorChecks(
+      nodeChecks,
+      { docker: ctx.docker, stateDir: ctx.stateDir },
+      nodeCheckFailed,
+    );
     return {
       commandId: command.id,
       state: checks.every((c) => c.ok) ? 'succeeded' : 'failed',

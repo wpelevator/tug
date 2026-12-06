@@ -2,71 +2,15 @@ import { formatDoctor, formatEvents } from '../observe-format.ts';
 import type { DoctorReport, EventRow } from '../observe-format.ts';
 import { selectNode } from './selection.ts';
 import type { Command } from 'commander';
-import { errMessage } from '../../errors.ts';
-import {
-  HYBRID_KEY_EXCHANGE,
-  RuntimeSupportError,
-  caTrustCode,
-  describeCaMismatch,
-  probeKeyExchange,
-  probeServerCertificate,
-  supportsHybridKeyExchange,
-  tlsRuntimeVersions,
-} from '../../pki.ts';
+import { explainConnectionError, localCheckFailed, runDoctorChecks } from '../../doctor.ts';
+import type { LocalDoctorContext } from '../../doctor.ts';
+import { connectionChecks, localChecks } from '../doctor-checks.ts';
 import { formatStatus } from '../status.ts';
 import type { StatusResponse } from '../status.ts';
 import { loadCfg, print, request, runCapture, waitForCommand } from './context.ts';
 import type { CommonOpts } from './context.ts';
 import { out } from '../runtime.ts';
 import type { CliRuntime } from '../runtime.ts';
-
-/** Why `tug doctor` does not fail on a machine with no Docker daemon. */
-export const LOCAL_DOCKER_SKIP = 'needed only for --build-local';
-
-/**
- * The `key_exchange` doctor check. `negotiated` is the group a verified connection to control used, null when that
- * connection succeeded but the runtime did not report the group, and undefined when control could not be reached. Any
- * ML-KEM group (`X25519MLKEM768`, `SecP256r1MLKEM768`, `MLKEM1024`, ...) counts as post-quantum. It tests the running
- * process, since `node` on PATH can be a different runtime.
- */
-export function keyExchangeCheck(options: {
-  negotiated?: string | null;
-  supported: boolean;
-  versions: { node?: string; openssl?: string };
-}): { name: string; ok: boolean; output?: string; error?: string; skipped?: string } {
-  const { negotiated, supported, versions } = options;
-  const name = 'key_exchange';
-  const runtime = `Node ${versions.node ?? 'unknown'}, OpenSSL ${versions.openssl ?? 'unknown'}`;
-  const recordable =
-    'classical key exchange that a future quantum computer can decrypt from a recording';
-  if (negotiated && /MLKEM/i.test(negotiated))
-    return { name, ok: true, output: `${negotiated} with control (${runtime})` };
-  if (negotiated)
-    return {
-      name,
-      ok: false,
-      error: supported
-        ? `control negotiated ${negotiated}, ${recordable}; this machine offers ${HYBRID_KEY_EXCHANGE}, so control's runtime does not, or something between them terminates TLS: upgrade control with tug control upgrade`
-        : `control negotiated ${negotiated}, ${recordable}; ${runtime} cannot offer ${HYBRID_KEY_EXCHANGE}: run tug on Node 24.19+`,
-    };
-  if (!supported)
-    return {
-      name,
-      ok: false,
-      error: `${runtime} cannot offer ${HYBRID_KEY_EXCHANGE}, so connections to control use ${recordable}; run tug on Node 24.19+`,
-    };
-  if (negotiated === null)
-    return {
-      name,
-      ok: true,
-      output: `${HYBRID_KEY_EXCHANGE} offered (${runtime}); the runtime did not report the group control chose`,
-    };
-  return {
-    name,
-    ok: true,
-    skipped: `not verified: control unreachable; this machine offers ${HYBRID_KEY_EXCHANGE} (${runtime})`,
-  };
-}
 
 export function registerObserve(rt: CliRuntime, program: Command): void {
   program
@@ -111,63 +55,22 @@ export function registerObserve(rt: CliRuntime, program: Command): void {
         if (o.nodes && o.node) throw new Error('--nodes and --node cannot be combined');
         if (o.node === true) o.node = await selectNode(rt);
         const cfg = loadCfg(rt);
-        // Started first and awaited after the local checks, so an unreachable control costs one timeout, not two in a row.
-        const keyExchange: Promise<string | null | undefined> = cfg.credential
-          ? probeKeyExchange(cfg.credential, cfg.controlUrl).catch(() => undefined)
-          : Promise.resolve(undefined);
-        const local: {
-          name: string;
-          ok: boolean;
-          output?: string;
-          error?: string;
-          skipped?: string;
-        }[] = [];
-        for (const [name, cmd, args] of [
-          ['node', 'node', ['--version']],
-          ['docker', 'docker', ['version', '--format', '{{.Server.Version}}']],
-        ] as [string, string, string[]][]) {
-          try {
-            local.push({ name, ok: true, output: (await runCapture(rt, cmd, args)).trim() });
-          } catch (e) {
-            // The operator's Docker daemon builds images only for `deploy --build-local`, so its absence is not a problem.
-            if (name === 'docker') local.push({ name, ok: true, skipped: LOCAL_DOCKER_SKIP });
-            else local.push({ name, ok: false, error: errMessage(e) });
-          }
-        }
-        // A failed probe is reported by the control checks below; the key exchange check then says it is not verified.
-        local.push(
-          keyExchangeCheck({
-            negotiated: await keyExchange,
-            supported: supportsHybridKeyExchange(),
-            versions: tlsRuntimeVersions(),
-          }),
-        );
+        const ctx: LocalDoctorContext = {
+          capture: (cmd, args) => runCapture(rt, cmd, args),
+          credential: cfg.credential,
+          controlUrl: cfg.controlUrl,
+        };
+        // Concurrent, so an unreachable control costs the key exchange probe one timeout while the others run.
+        const local = await runDoctorChecks(localChecks, ctx, localCheckFailed, {
+          concurrent: true,
+        });
         let controlDiagnostics:
           { ok: boolean; checks?: { name: string; warnings?: string[] }[] } | undefined;
         try {
           controlDiagnostics = await request(rt, 'GET', '/api/v1/diagnostics');
         } catch (error) {
-          // Name both fingerprints on a trust mismatch, so the operator can compare the credential with the server in one look.
-          const code = caTrustCode(error);
-          if (error instanceof RuntimeSupportError) {
-            // A runtime without ML-DSA reaches no ML-DSA control: report it with the local checks rather than stop.
-            local.push({ name: 'control_connection', ok: false, error: error.message });
-          } else if (code && cfg.credential) {
-            let presented: string;
-            try {
-              const cert = await probeServerCertificate(cfg.credential);
-              presented = `, server presented ${cert.issuer} leaf ${cert.leafFingerprint}`;
-            } catch {
-              presented = ', no TLS answer from the control address';
-            }
-            local.push({
-              name: 'control_server_cert',
-              ok: false,
-              error: `${describeCaMismatch(cfg.credential, cfg.controlUrl ?? cfg.credential.url)} (${code}${presented})`,
-            });
-          } else {
-            throw error;
-          }
+          // A module that recognizes the error reports it with the local checks; any other error stops the command.
+          local.push(await explainConnectionError(connectionChecks, error, ctx));
         }
         const warnings = (controlDiagnostics?.checks ?? []).flatMap(
           (check: { name: string; warnings?: string[] }) =>
