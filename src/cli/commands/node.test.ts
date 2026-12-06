@@ -98,13 +98,18 @@ test('declining the final confirmation cancels before anything changes', async (
 
 test('node add asks the host for its installed key, replace and repair ask for a new one', () => {
   assert.equal(
-    agentIdentityArgs('create', 'app1'),
-    "identity --current 'app1'",
+    agentIdentityArgs('create', 'app1', 'ml-dsa-87'),
+    "identity --current 'app1' --algorithm ml-dsa-87",
     're-running node add must reuse an enrolled agent key so control sees an idempotent retry',
   );
   assert.equal(
-    agentIdentityArgs('replace', 'app1'),
-    'identity',
+    agentIdentityArgs('replace', 'app1', 'ml-dsa-87'),
+    'identity --algorithm ml-dsa-87',
     'node replace and node repair must rotate the key, so they never ask for the installed one',
+  );
+  assert.equal(
+    agentIdentityArgs('replace', 'app1', 'ecdsa-p256'),
+    'identity --algorithm ecdsa-p256',
+    'a control that still signs with P-256 gets a P-256 key from the node',
   );
 });

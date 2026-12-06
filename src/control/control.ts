@@ -34,7 +34,7 @@ import type { WebhookOptions } from './notifications.ts';
 import { createReliabilityMonitor } from './reliability-monitor.ts';
 import { WatchHub } from './watch.ts';
 import { createWriterQueue, WRITER_OVERDUE_AFTER_MS } from './writer-queue.ts';
-import type tls from 'node:tls';
+import tls from 'node:tls';
 import * as tar from 'tar';
 import { openDb, openSnapshotDb } from '../db/db.ts';
 import type { Db, RestoreRunRow } from '../db/db.ts';
@@ -83,9 +83,12 @@ import { errMessage } from '../errors.ts';
 import { id, now } from '../db/row.ts';
 import { ensureDir } from '../files.ts';
 import {
+  DEFAULT_SIGNATURE_ALGORITHM,
   ENROLL_DEFAULT_TTL_MS,
   NODE_LIFETIME_MS,
   Pki,
+  algorithmLabel,
+  isSignatureAlgorithm,
   SERVER_LIFETIME_MS,
   encodeCredential,
   identityUri,
@@ -95,6 +98,7 @@ import {
   serverNames,
   writeFileDurable,
 } from '../pki.ts';
+import type { CaRole } from '../pki.ts';
 import { EXPIRY_WARN_DAYS, certificateExpiry, diagnoseNode, nodeStatus } from './diagnostics.ts';
 import { serverTlsOptions } from './tls-server.ts';
 import { isNodeHost, isPort, isPublicAddress } from '../node-address.ts';
@@ -189,6 +193,7 @@ import {
   bodyProject,
   createGuard,
   createCredential,
+  rotateCredential,
   listCredentials,
   parseCredentialRequest,
   queryProject,
@@ -220,6 +225,10 @@ import type {
   IdentityRequest,
   IdentityResponse,
   RenewResponse,
+  RekeyResponse,
+  CaStatus,
+  CaRotateRequest,
+  CaFinishRequest,
   SecretsResponse,
   ServiceEndpoints,
   StatusReport,
@@ -978,15 +987,29 @@ export async function createApp(
   app.locals.pki = pki;
   app.locals.controlUrl = configuredControlUrl;
   app.locals.dataDir = DATA_DIR;
+  /** The CA that certified a principal's key: the legacy CA when its row names it, else the current one. */
+  const issuerFor = (caHash: string | null): CaRole =>
+    caHash !== null && caHash === pki.legacyFingerprint ? 'legacy' : 'current';
   /** Resolves a presented certificate (principal URI and key hash) to a principal from current database state. */
   function resolvePrincipal(uri: string, keyHash: string): Identity | null {
     const parsed = parseIdentityUri(uri);
     if (!parsed) return null;
     if (parsed.klass === 'node') {
       const node = db.get<NodeRow>('SELECT * FROM nodes WHERE id=?', parsed.id);
-      return node && node.key_hash === keyHash && !node.disabled_at
-        ? { klass: 'node', node }
-        : null;
+      if (!node || node.disabled_at) return null;
+      if (node.key_hash === keyHash) return { klass: 'node', node };
+      if (!node.next_key_hash || node.next_key_hash !== keyHash) return null;
+      // The node's first connection with the key a CA rotation moved it to: that key replaces the old one, whose
+      // connections the next sweep closes.
+      db.run(
+        'UPDATE nodes SET key_hash=next_key_hash,next_key_hash=NULL,ca_hash=?,updated_at=? WHERE id=? AND next_key_hash=?',
+        pki.caFingerprint,
+        now(),
+        node.id,
+        keyHash,
+      );
+      log.info('node moved to the current CA', { node: node.name });
+      return { klass: 'node', node: db.get<NodeRow>('SELECT * FROM nodes WHERE id=?', node.id)! };
     }
     if (parsed.klass === 'operator') {
       const actor = authenticate(db, parsed.id, keyHash);
@@ -1899,6 +1922,8 @@ export async function createApp(
     id: string;
     name: string;
     keyHash: string;
+    /** Fingerprint of the CA that signed the node's certificate. */
+    caHash: string;
     notAfter: Date;
     address?: string;
     labels?: string[];
@@ -1909,24 +1934,29 @@ export async function createApp(
       throw httpError(400, 'address must be an IP address or hostname without a port');
     const ts = now();
     db.run(
-      `INSERT INTO nodes(id,name,address,status,labels_json,key_hash,cert_not_after,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?,?)`,
+      `INSERT INTO nodes(id,name,address,status,labels_json,key_hash,ca_hash,cert_not_after,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`,
       input.id,
       input.name,
       input.address || null,
       'registered',
       JSON.stringify(Array.isArray(input.labels) ? input.labels : []),
       input.keyHash,
+      input.caHash,
       input.notAfter.toISOString(),
       ts,
       ts,
     );
     wakeAll();
   }
-  const identityResponse = (nodeId: string, cert: string): IdentityResponse => ({
+  const identityResponse = (
+    nodeId: string,
+    cert: string,
+    issuer: CaRole = 'current',
+  ): IdentityResponse => ({
     node: nodeInfo(nodeId),
     certificate: cert,
-    ca: pki.caPem,
+    ca: issuer === 'legacy' ? pki.legacyPem! : pki.caPem,
     url: controlUrl(),
   });
   // The node generates its key and CSR; an admin posts the CSR here. The private key is never transmitted.
@@ -1938,8 +1968,17 @@ export async function createApp(
     try {
       // The certificate names the immutable node ID: the existing node's, or a fresh one for a new name. A name freed by
       // `tug node remove` therefore never inherits the old ID, and certificates for the removed node cannot match the new one.
-      let nodeId = db.get<NodeRow>('SELECT * FROM nodes WHERE name=?', name)?.id ?? id('node');
-      let signed = await pki.signClientCsr(body.csr, identityUri('node', nodeId), NODE_LIFETIME_MS);
+      const known = db.get<NodeRow>('SELECT * FROM nodes WHERE name=?', name);
+      let nodeId = known?.id ?? id('node');
+      // Re-adding a node that a CA rotation has not moved yet reuses its key, so its CA signs again; a new key always
+      // gets a certificate from the current CA.
+      const issuer: CaRole = body.mode === 'create' && known ? issuerFor(known.ca_hash) : 'current';
+      let signed = await pki.signClientCsr(
+        body.csr,
+        identityUri('node', nodeId),
+        NODE_LIFETIME_MS,
+        issuer,
+      );
       // Signing is asynchronous: re-read, and re-sign once if a concurrent request created the node meanwhile.
       const current = db.get<NodeRow>('SELECT * FROM nodes WHERE name=?', name);
       if (current && current.id !== nodeId) {
@@ -1960,6 +1999,7 @@ export async function createApp(
             id: nodeId,
             name,
             keyHash: signed.keyHash,
+            caHash: pki.caFingerprint,
             notAfter: signed.notAfter,
             address: body.address,
             labels: body.labels,
@@ -1971,8 +2011,9 @@ export async function createApp(
           throw httpError(400, 'address must be an IP address or hostname without a port');
         const address = body.address === undefined ? existing.address : body.address;
         db.run(
-          "UPDATE nodes SET key_hash=?,disabled_at=NULL,status='registered',cert_not_after=?,address=?,updated_at=? WHERE id=?",
+          "UPDATE nodes SET key_hash=?,ca_hash=?,next_key_hash=NULL,disabled_at=NULL,status='registered',cert_not_after=?,address=?,updated_at=? WHERE id=?",
           signed.keyHash,
+          pki.caFingerprint,
           signed.notAfter.toISOString(),
           address || null,
           now(),
@@ -1987,7 +2028,7 @@ export async function createApp(
         endpointSnapshot = JSON.stringify(endpointsFor(currentDesiredStates()));
         wakeAll();
       }
-      res.json(identityResponse(nodeId, signed.cert));
+      res.json(identityResponse(nodeId, signed.cert, issuer));
     } catch (e) {
       sendError(res, e);
     }
@@ -2048,10 +2089,15 @@ export async function createApp(
     if (!row) return res.status(403).json({ error: 'bootstrap credentials required' });
     const body: Partial<EnrollRequest> = req.body ?? {};
     try {
+      // A join key minted before a CA rotation pins the legacy CA, and the node made its key for that CA: sign with it,
+      // and the node rekeys at its first poll.
+      const raw = (req.socket as tls.TLSSocket).getPeerCertificate?.(false)?.raw;
+      const issuer: CaRole = (raw && pki.issuerOf(raw)) || 'current';
       const signed = await pki.signClientCsr(
         body.csr,
         identityUri('node', row.reserved_node_id),
         NODE_LIFETIME_MS,
+        issuer,
       );
       // Re-read the row: the checks and writes below are synchronous, so concurrent enrollments cannot both create a node.
       const fresh = db.get<EnrollmentCredentialRow>(
@@ -2072,6 +2118,7 @@ export async function createApp(
           id: fresh.reserved_node_id,
           name: fresh.name,
           keyHash: signed.keyHash,
+          caHash: issuer === 'legacy' ? pki.legacyFingerprint! : pki.caFingerprint,
           notAfter: signed.notAfter,
           address: body.address,
           labels: fresh.labels_json ? (JSON.parse(fresh.labels_json) as string[]) : [],
@@ -2088,7 +2135,11 @@ export async function createApp(
           message: `node ${fresh.name} enrolled`,
         });
       }
-      const enrolled: EnrollResponse = identityResponse(fresh.reserved_node_id, signed.cert);
+      const enrolled: EnrollResponse = identityResponse(
+        fresh.reserved_node_id,
+        signed.cert,
+        issuer,
+      );
       res.json(enrolled);
     } catch (e) {
       sendError(res, e);
@@ -2098,10 +2149,12 @@ export async function createApp(
   post('/agent/v1/renew', authAgent, async (req, res) => {
     const node = req.node!;
     try {
+      // A node renews with the CA that certified its key; a rotation moves it with `/agent/v1/rekey` instead.
       const signed = await pki.signClientCsr(
         req.body?.csr,
         identityUri('node', node.id),
         NODE_LIFETIME_MS,
+        issuerFor(node.ca_hash),
       );
       if (signed.keyHash !== node.key_hash)
         return res.status(403).json({
@@ -2118,6 +2171,42 @@ export async function createApp(
       );
       const renewed: RenewResponse = { certificate: signed.cert };
       res.json(renewed);
+    } catch (e) {
+      sendError(res, e);
+    }
+  });
+  // CA rotation: a node on the legacy CA sends a CSR for a new key, which the current CA certifies. The key is stored
+  // as the next key and replaces the old one on its first connection, so a crash on either side leaves the old key valid
+  // and a retry may send the same key again.
+  post('/agent/v1/rekey', authAgent, async (req, res) => {
+    const node = req.node!;
+    try {
+      if (issuerFor(node.ca_hash) === 'current')
+        return res
+          .status(409)
+          .json({ error: 'this node already holds a certificate from the current CA' });
+      const signed = await pki.signClientCsr(
+        req.body?.csr,
+        identityUri('node', node.id),
+        NODE_LIFETIME_MS,
+      );
+      if (signed.keyHash === node.key_hash)
+        return res.status(400).json({ error: 'a rekey needs a new key' });
+      db.run(
+        'UPDATE nodes SET next_key_hash=?,cert_not_after=?,updated_at=? WHERE id=?',
+        signed.keyHash,
+        signed.notAfter.toISOString(),
+        now(),
+        node.id,
+      );
+      recordEvent(db, {
+        actor: `node:${node.name}`,
+        type: 'node.rekey',
+        message: `node ${node.name} received a key certified by the current CA`,
+        metadata: { node: node.name },
+      });
+      const rekeyed: RekeyResponse = { certificate: signed.cert, ca: pki.caPem };
+      res.json(rekeyed);
     } catch (e) {
       sendError(res, e);
     }
@@ -2296,6 +2385,114 @@ export async function createApp(
     });
     res.json({ ok: true, name: String(req.params.name) });
   });
+  // The caller's own credential, replaced by one from the current CA: how operators and CI leave a retiring CA.
+  api('post', '/api/v1/credentials/rotate', null, async (req, res) => {
+    if (req.identity?.klass !== 'operator')
+      return res.status(403).json({ error: 'operator credentials required' });
+    const rotated = await rotateCredential(db, pki, controlUrl(), req.identity.credentialId);
+    audit(req.actor!, {
+      type: 'credential.rotate',
+      message: `credential ${rotated.name} rotated by its holder`,
+      metadata: { name: rotated.name, ca: pki.caFingerprint },
+    });
+    // The old key's connections close once this response is out, not before.
+    res.once('finish', () => reconcileSockets());
+    res.json({ ...rotated, credential: encodeCredential(rotated.credential) });
+  });
+
+  /** The CAs and, during a rotation, every principal still on the legacy CA. */
+  const caStatus = (): CaStatus => {
+    const { current, legacy } = pki.summary;
+    if (!legacy) return { current, legacy, pending: { nodes: [], credentials: [] } };
+    return {
+      current,
+      legacy,
+      pending: {
+        nodes: db
+          .all<{ name: string }>(
+            'SELECT name FROM nodes WHERE ca_hash=? AND disabled_at IS NULL ORDER BY name',
+            legacy.fingerprint,
+          )
+          .map((row) => row.name),
+        credentials: db
+          .all<{ name: string }>(
+            'SELECT name FROM operator_credentials WHERE ca_hash=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?) ORDER BY name',
+            legacy.fingerprint,
+            now(),
+          )
+          .map((row) => row.name),
+      },
+    };
+  };
+  /** Closes connections whose certificate no longer chains to a CA control trusts. */
+  const closeUntrustedSockets = (): void => {
+    for (const entry of [...liveSockets]) {
+      const raw = entry.socket.getPeerCertificate(false)?.raw;
+      if (!raw || !pki.issuerOf(raw)) {
+        entry.socket.destroy();
+        liveSockets.delete(entry);
+      }
+    }
+  };
+  api('get', '/api/v1/ca', null, async (_req, res) => res.json(caStatus()));
+  let caChanging = false;
+  api('post', '/api/v1/ca/rotate', null, async (req, res) => {
+    const body: CaRotateRequest = req.body ?? {};
+    const algorithm = body.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM;
+    if (!isSignatureAlgorithm(algorithm))
+      return res.status(400).json({ error: 'algorithm must be ml-dsa-87 or ecdsa-p256' });
+    if (caChanging || pki.legacyFingerprint)
+      return res.status(409).json({
+        error: 'a CA rotation is already in progress; finish it with tug control ca finish',
+      });
+    caChanging = true;
+    try {
+      const retiring = pki.caFingerprint;
+      // Rows from before 5.0 name no CA: they are the CA being retired.
+      db.run('UPDATE nodes SET ca_hash=? WHERE ca_hash IS NULL', retiring);
+      db.run('UPDATE operator_credentials SET ca_hash=? WHERE ca_hash IS NULL', retiring);
+      await pki.rotate(algorithm);
+      await (app.locals.refreshTls as (() => Promise<boolean>) | undefined)?.();
+      audit(req.actor!, {
+        type: 'ca.rotate',
+        message: `control CA rotation to ${algorithmLabel(algorithm)} started by ${req.actor!.name}`,
+        metadata: { algorithm, from: retiring, to: pki.caFingerprint },
+      });
+      wakeAll();
+      res.json(caStatus());
+    } finally {
+      caChanging = false;
+    }
+  });
+  api('post', '/api/v1/ca/finish', null, async (req, res) => {
+    const body: CaFinishRequest = req.body ?? {};
+    if (caChanging) return res.status(409).json({ error: 'the CA is changing; retry' });
+    const status = caStatus();
+    if (!status.legacy) return res.status(409).json({ error: 'no CA rotation is in progress' });
+    const waiting = [
+      ...status.pending.nodes.map((n) => `node ${n}`),
+      ...status.pending.credentials.map((c) => `credential ${c}`),
+    ];
+    if (waiting.length && !body.force)
+      return res.status(409).json({
+        error: `still on the legacy CA: ${waiting.join(', ')}; wait for nodes to rekey and run tug credential rotate with each credential, or pass --force to cut them off`,
+        pending: status.pending,
+      });
+    caChanging = true;
+    try {
+      await pki.finishRotation();
+      await (app.locals.refreshTls as (() => Promise<boolean>) | undefined)?.();
+      closeUntrustedSockets();
+      audit(req.actor!, {
+        type: 'ca.finish',
+        message: `control CA rotation finished by ${req.actor!.name}${waiting.length ? `; cut off: ${waiting.join(', ')}` : ''}`,
+        metadata: { retired: status.legacy.fingerprint, cutOff: waiting },
+      });
+      res.json(caStatus());
+    } finally {
+      caChanging = false;
+    }
+  });
 
   const destinationQueries = backupDestinationQueries(db);
   const backupDestination = () => destinationQueries.find();
@@ -2339,7 +2536,14 @@ export async function createApp(
   backupTimer.unref();
   /** Stops the scheduler; called when the server closes, so a closed control never ticks against a closed database. */
   app.locals.stopBackupScheduler = () => clearInterval(backupTimer);
-  const listenOnApp = app.listen.bind(app) as (...args: unknown[]) => import('node:http').Server;
+  // The test identity hook reads a whole credential from a request header, and ML-DSA-87 credentials are larger than
+  // Node's default 16 KiB header limit, so plain-HTTP test servers allow 64 KiB. The mTLS listener is unaffected.
+  const listenOnApp = (
+    options.identity
+      ? (...args: unknown[]) =>
+          http.createServer({ maxHeaderSize: 64 * 1024 }, app).listen(...(args as [number]))
+      : app.listen.bind(app)
+  ) as (...args: unknown[]) => import('node:http').Server;
   app.listen = ((...args: unknown[]) => {
     const server = listenOnApp(...args);
     server.once('close', () => {
@@ -4904,7 +5108,8 @@ export async function createApp(
       await fs.chmod(path.join(staging, 'master.key'), 0o600);
       await fs.cp(path.join(DATA_DIR, 'pki'), path.join(staging, 'pki'), {
         recursive: true,
-        filter: (src) => path.basename(src) !== 'server.json',
+        // Server certificates are regenerated; a CA rotation keeps one per CA.
+        filter: (src) => !['server.json', 'server-legacy.json'].includes(path.basename(src)),
       });
       if (withImages) await fs.cp(artifactDir, path.join(staging, 'images'), { recursive: true });
       await fs.writeFile(
@@ -6227,6 +6432,7 @@ export async function createApp(
       retainedImages,
     };
     work.ports = portBindingFor(node, desiredStates);
+    if (issuerFor(node.ca_hash) === 'legacy') work.rekey = { algorithm: pki.algorithm };
     const holds = restores.holds();
     if (Object.keys(holds).length) work.holds = holds;
     if (SERVICE_DNS) {
@@ -6617,13 +6823,18 @@ export function attachAgentStream(app: express.Express, server: http.Server | ht
 }
 
 /** Loads the persisted server credential, or issues one when it is missing, for different names or two thirds expired. */
+/** Where the server certificate from each CA is kept: `server.json` for the current CA, `server-legacy.json` during a rotation. */
+const serverCredentialFile = (dir: string, issuer: CaRole): string =>
+  path.join(dir, 'pki', issuer === 'current' ? 'server.json' : 'server-legacy.json');
+
 async function ensureServerCredential(
   pki: Pki,
   dir: string,
   names: ReturnType<typeof serverNames>,
   force = false,
+  issuer: CaRole = 'current',
 ): Promise<{ cert: string; key: string; renewed: boolean }> {
-  const file = path.join(dir, 'pki', 'server.json');
+  const file = serverCredentialFile(dir, issuer);
   try {
     const saved = JSON.parse(await fs.readFile(file, 'utf8')) as {
       cert: string;
@@ -6633,15 +6844,13 @@ async function ensureServerCredential(
     const x = new (await import('node:crypto')).X509Certificate(saved.cert);
     const lifetime = Date.parse(x.validTo) - Date.parse(x.validFrom);
     const age = Date.now() - Date.parse(x.validFrom);
-    const signedByCa = x.verify(
-      new (await import('node:crypto')).X509Certificate(pki.caPem).publicKey,
-    );
+    const signedByCa = pki.issuerOf(saved.cert) === issuer;
     if (!force && signedByCa && saved.names === namesKey(names) && age < (lifetime * 2) / 3)
       return { cert: saved.cert, key: saved.key, renewed: false };
   } catch {
     /* Missing or unreadable: issue a new one. */
   }
-  const issued = await pki.issueServer(names);
+  const issued = await pki.issueServer(names, issuer);
   await writeFileDurable(
     file,
     JSON.stringify({ cert: issued.cert, key: issued.key, names: namesKey(names) }),
@@ -6675,10 +6884,43 @@ export async function listen(app: express.Express, port = PORT): Promise<https.S
     );
   const names = serverNames(advertised, (process.env.TUG_EXTRA_SANS || '').split(','));
   const credential = await ensureServerCredential(pki, dataDir, names);
-  const server = https.createServer(
-    serverTlsOptions({ cert: credential.cert, key: credential.key, ca: pki.caPem }),
-    app,
-  );
+  /**
+   * During a CA rotation each client asks for the control name derived from the CA it pins (`clientTlsOptions`), so the
+   * name selects the chain: clients of the new CA get the server certificate it signed, clients still on the legacy CA
+   * the one the legacy CA signed. Client certificates from either CA are accepted until the rotation finishes. The
+   * legacy chain is the default context and the current one is chosen by name, because Node 24 keeps an ML-DSA default
+   * certificate when the name selects a P-256 context, while the reverse switch works on every supported Node.
+   */
+  let namedChain: { name: string; context: tls.SecureContext } | null = null;
+  const tlsOptions = (cert: string, key: string): https.ServerOptions => ({
+    ...serverTlsOptions({ cert, key, ca: pki.trustedCas }),
+    SNICallback: (servername, callback) =>
+      callback(null, namedChain && servername === namedChain.name ? namedChain.context : undefined),
+  });
+  const server = https.createServer(tlsOptions(credential.cert, credential.key), app);
+  /** Brings the server certificates in line with the CAs (renewal, a rotation starting or finishing) and reloads them. */
+  const refreshTls = async (force = false): Promise<boolean> => {
+    const current = await ensureServerCredential(pki, dataDir, names, force);
+    const previous = namedChain;
+    let fallback = current;
+    if (pki.legacyFingerprint) {
+      fallback = await ensureServerCredential(pki, dataDir, names, force, 'legacy');
+      namedChain = {
+        name: pki.controlName,
+        context: tls.createSecureContext(
+          serverTlsOptions({ cert: current.cert, key: current.key, ca: pki.trustedCas }),
+        ),
+      };
+    } else {
+      namedChain = null;
+      await fs.rm(serverCredentialFile(dataDir, 'legacy'), { force: true });
+    }
+    if (force || current.renewed || fallback.renewed || previous?.name !== namedChain?.name)
+      server.setSecureContext(tlsOptions(fallback.cert, fallback.key));
+    return current.renewed;
+  };
+  await refreshTls();
+  app.locals.refreshTls = () => refreshTls(true);
   server.requestTimeout = 5 * 60_000;
   server.headersTimeout = 30_000;
   attachAgentStream(app, server);
@@ -6721,14 +6963,9 @@ export async function listen(app: express.Express, port = PORT): Promise<https.S
   }, 1000);
   const renew = setInterval(
     () => {
-      ensureServerCredential(pki, dataDir, names)
-        .then((next) => {
-          if (next.renewed) {
-            server.setSecureContext(
-              serverTlsOptions({ cert: next.cert, key: next.key, ca: pki.caPem }),
-            );
-            log.info('server certificate renewed');
-          }
+      refreshTls()
+        .then((renewed) => {
+          if (renewed) log.info('server certificate renewed');
           const left = pki.caNotAfter.getTime() - Date.now();
           if (left < 90 * 86_400_000)
             log.warn('control CA expires soon', { daysRemaining: Math.floor(left / 86_400_000) });

@@ -37,14 +37,14 @@ const tables = (db: Db): string[] =>
     .all<{ name: string }>("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
     .map((r) => r.name);
 
-for (const release of ['v0.2.0', 'v0.14.0', 'v1.1.0', 'v2.0.0']) {
+for (const release of ['v0.2.0', 'v0.14.0', 'v1.1.0', 'v2.0.0', 'v4.1.0']) {
   test(`a ${release} control database upgrades in place, keeps its rows and gets the current schema`, async (t) => {
     const dir = await tmp(t);
     const file = path.join(dir, 'tug.db');
     await legacyDb(file, release);
     const db = await openDb(file);
     t.after(() => db.close());
-    assert.equal(schemaVersion(db), 3, 'the upgrade must record the current schema version');
+    assert.equal(schemaVersion(db), 4, 'the upgrade must record the current schema version');
     assert.equal(
       db.get<{ name: string }>("SELECT name FROM projects WHERE id='p1'")?.name,
       'site',
@@ -86,7 +86,7 @@ test('an upgrade of a database with data copies it aside first, and a fresh data
   const file = path.join(dir, 'tug.db');
   await legacyDb(file, 'v0.14.0');
   (await openDb(file)).close();
-  const backup = `${file}.pre-v3.bak`;
+  const backup = `${file}.pre-v4.bak`;
   const copy = new DatabaseSync(backup, { readOnly: true });
   t.after(() => copy.close());
   assert.equal(
@@ -103,7 +103,7 @@ test('an upgrade of a database with data copies it aside first, and a fresh data
   const fresh = path.join(dir, 'fresh', 'tug.db');
   (await openDb(fresh)).close();
   await assert.rejects(
-    fs.access(`${fresh}.pre-v3.bak`),
+    fs.access(`${fresh}.pre-v4.bak`),
     'a new database has nothing to copy aside',
   );
 });
@@ -119,7 +119,7 @@ test('a v1.1.0 database gains the project_domains table and its copy aside stays
     0,
     'the new table exists and starts empty after upgrading the previous release',
   );
-  const copy = new DatabaseSync(`${file}.pre-v3.bak`, { readOnly: true });
+  const copy = new DatabaseSync(`${file}.pre-v4.bak`, { readOnly: true });
   t.after(() => copy.close());
   assert.equal(
     (copy.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
@@ -145,12 +145,37 @@ test('a v2.0.0 database gains project_vars and the deployment value record, and 
     null,
     'a deployment made before the upgrade has no value record, which reads as none',
   );
-  const copy = new DatabaseSync(`${file}.pre-v3.bak`, { readOnly: true });
+  const copy = new DatabaseSync(`${file}.pre-v4.bak`, { readOnly: true });
   t.after(() => copy.close());
   assert.equal(
     (copy.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
     2,
     'the pre-upgrade copy stays at the 2.0.0 schema, so 2.0.0 can still open it',
+  );
+});
+
+test('a v4.1.0 database gains CA rotation columns that read as the pre-5.0 CA, and its copy aside stays at schema version 3', async (t) => {
+  const dir = await tmp(t);
+  const file = path.join(dir, 'tug.db');
+  await legacyDb(file, 'v4.1.0');
+  const db = await openDb(file);
+  t.after(() => db.close());
+  assert.deepEqual(
+    db.get("SELECT key_hash, next_key_hash, ca_hash FROM nodes WHERE id='node_a'"),
+    { key_hash: 'a1', next_key_hash: null, ca_hash: null },
+    'an existing node keeps its key, has no pending rekey and is attributed to the CA it had before 5.0',
+  );
+  assert.deepEqual(
+    db.get("SELECT key_hash, ca_hash FROM operator_credentials WHERE id='cred_1'"),
+    { key_hash: 'r1', ca_hash: null },
+    'an existing operator credential keeps its key and is attributed to the CA it had before 5.0',
+  );
+  const copy = new DatabaseSync(`${file}.pre-v4.bak`, { readOnly: true });
+  t.after(() => copy.close());
+  assert.equal(
+    (copy.prepare('PRAGMA user_version').get() as { user_version: number }).user_version,
+    3,
+    'the pre-upgrade copy stays at the 4.1.0 schema, so 4.1.0 can still open it',
   );
 });
 
@@ -161,7 +186,7 @@ test('opening a migrated database again changes nothing', async (t) => {
   (await openDb(file)).close();
   const again = await openDb(file);
   t.after(() => again.close());
-  assert.equal(schemaVersion(again), 3, 'the version stays put');
+  assert.equal(schemaVersion(again), 4, 'the version stays put');
   assert.equal(again.all('SELECT * FROM projects').length, 1, 'rows are not duplicated');
 });
 
@@ -174,12 +199,12 @@ test('a database from a newer Tug is refused untouched by writable and snapshot 
   raw.close();
   await assert.rejects(
     openDb(file),
-    /schema version 99, newer than the 3 this Tug supports/,
+    /schema version 99, newer than the 4 this Tug supports/,
     'a control rolled back below its database must stop with the remedy, not run on a schema it does not know',
   );
   assert.throws(
     () => openSnapshotDb(file),
-    /schema version 99, newer than the 3 this Tug supports/,
+    /schema version 99, newer than the 4 this Tug supports/,
     'restoring a backup from a newer Tug must be refused',
   );
   const check = new DatabaseSync(file, { readOnly: true });

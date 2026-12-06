@@ -13,7 +13,9 @@ const usage = `Usage: tug-runtime <control|agent> [command]
   control                          run the control plane (needs TUG_CONTROL_URL)
   control issue-credential         issue an operator credential on the control-plane host (--name, --role, --replace)
   agent                            run the node agent
-  agent identity [--current NODE]  print the CSR for this node's pending key, or for the installed key of NODE
+  agent identity [--current NODE] [--algorithm ALG]
+                                   print the CSR for this node's pending key (of ALG: ml-dsa-87, the default, or
+                                   ecdsa-p256), or for the installed key of NODE
   agent install-cert               install an identity response read from stdin`;
 if (process.argv.slice(2).some((a) => a === '--help' || a === '-h' || a === 'help')) {
   console.log(usage);
@@ -47,11 +49,19 @@ switch (role) {
       const { agentIdentityCsr } = await import('./agent/credential.ts');
       // An operator reads this through `tug node add` over SSH: a plain message, not a stack trace.
       try {
+        const { isSignatureAlgorithm } = await import('./pki.ts');
         const flag = process.argv.indexOf('--current');
         const current = flag === -1 ? undefined : process.argv[flag + 1];
         if (flag !== -1 && !current) throw new Error('--current needs a node name');
+        const algorithmFlag = process.argv.indexOf('--algorithm');
+        const algorithm = algorithmFlag === -1 ? undefined : process.argv[algorithmFlag + 1];
+        if (algorithm !== undefined && !isSignatureAlgorithm(algorithm))
+          throw new Error('--algorithm must be ml-dsa-87 or ecdsa-p256');
         process.stdout.write(
-          await agentIdentityCsr(process.env.TUG_STATE_DIR || '/var/lib/tug', { current }),
+          await agentIdentityCsr(process.env.TUG_STATE_DIR || '/var/lib/tug', {
+            current,
+            algorithm,
+          }),
         );
       } catch (error) {
         console.error(`error: ${error instanceof Error ? error.message : String(error)}`);

@@ -15,7 +15,15 @@ import {
   renewCertificate,
 } from './credential.ts';
 import { createTransport } from '../transport.ts';
-import { NODE_LIFETIME_MS, Pki, certKeyHash, identityUri, serverNames, verifyCsr } from '../pki.ts';
+import {
+  DEFAULT_SIGNATURE_ALGORITHM,
+  NODE_LIFETIME_MS,
+  Pki,
+  certKeyHash,
+  identityUri,
+  serverNames,
+  verifyCsr,
+} from '../pki.ts';
 import type { IdentityResponse } from '../protocol.ts';
 import { serverTlsOptions } from '../control/tls-server.ts';
 
@@ -42,8 +50,8 @@ async function setup() {
 test('identity: repeating `agent identity` returns the same CSR and keeps one private key', async () => {
   const s = await setup();
   assert.equal(
-    (await verifyCsr(await agentIdentityCsr(s.dir))).keyHash,
-    (await verifyCsr(s.csr)).keyHash,
+    (await verifyCsr(await agentIdentityCsr(s.dir), DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
+    (await verifyCsr(s.csr, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     'the pending key is reused',
   );
   assert.equal(
@@ -287,7 +295,7 @@ test('identity --current on an agent enrolled as that node reuses the installed 
   const s = await enrolled('n1');
   const csr = await agentIdentityCsr(s.dir, { current: 'n1' });
   assert.equal(
-    (await verifyCsr(csr)).keyHash,
+    (await verifyCsr(csr, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     certKeyHash(s.doc.cert),
     'the CSR must carry the installed key so control treats node add as an idempotent retry',
   );
@@ -306,7 +314,7 @@ test('identity --current on an agent enrolled as that node reuses the installed 
 test('identity without --current on an enrolled agent generates a new key, so replace rotates it', async () => {
   const s = await enrolled('n1');
   assert.notEqual(
-    (await verifyCsr(await agentIdentityCsr(s.dir))).keyHash,
+    (await verifyCsr(await agentIdentityCsr(s.dir), DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     certKeyHash(s.doc.cert),
     'node replace must be able to install a different key',
   );
@@ -330,8 +338,9 @@ test('identity --current on a host with no installed identity behaves like a fir
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-agent-fresh-'));
   const first = await agentIdentityCsr(dir, { current: 'n1' });
   assert.equal(
-    (await verifyCsr(await agentIdentityCsr(dir, { current: 'n1' }))).keyHash,
-    (await verifyCsr(first)).keyHash,
+    (await verifyCsr(await agentIdentityCsr(dir, { current: 'n1' }), DEFAULT_SIGNATURE_ALGORITHM))
+      .keyHash,
+    (await verifyCsr(first, DEFAULT_SIGNATURE_ALGORITHM)).keyHash,
     'a fresh host generates one pending key and keeps reusing it',
   );
 });

@@ -11,6 +11,8 @@ import type { AddressInfo } from 'node:net';
 import {
   Pki,
   BACKDATE_MS,
+  certificateAlgorithm,
+  keyAlgorithm,
   HYBRID_KEY_EXCHANGE,
   certKeyHash,
   clientTlsOptions,
@@ -25,6 +27,7 @@ import {
   probeKeyExchange,
   serverNames,
   supportsHybridKeyExchange,
+  tlsPort,
   validateInstalledCertificate,
   verifyCsr,
   writeFileDurable,
@@ -123,8 +126,8 @@ test('CSR verification rejects bad signatures and unsupported keys', async () =>
   const tampered = Buffer.from(csr.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
   tampered[tampered.length - 3] ^= 0xff;
   const bad = `-----BEGIN CERTIFICATE REQUEST-----\n${tampered.toString('base64')}\n-----END CERTIFICATE REQUEST-----\n`;
-  await assert.rejects(verifyCsr(bad), /./, 'a tampered CSR must be rejected');
-  await assert.rejects(verifyCsr('nope'), /valid PKCS#10/, 'garbage is not a CSR');
+  await assert.rejects(verifyCsr(bad, 'ml-dsa-87'), /./, 'a tampered CSR must be rejected');
+  await assert.rejects(verifyCsr('nope', 'ml-dsa-87'), /valid PKCS#10/, 'garbage is not a CSR');
   const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
   const keyFile = path.join(await tmp(), 'rsa.key');
   await fs.writeFile(keyFile, rsa.privateKey.export({ type: 'pkcs8', format: 'pem' }));
@@ -136,7 +139,26 @@ test('CSR verification rejects bad signatures and unsupported keys', async () =>
     '-subj',
     '/CN=x',
   ]).toString();
-  await assert.rejects(verifyCsr(rsaCsr), /P-256/, 'non P-256 keys must be rejected');
+  await assert.rejects(
+    verifyCsr(rsaCsr, 'ml-dsa-87'),
+    /must be ML-DSA-87/,
+    'an RSA key must be rejected for an ML-DSA-87 CA',
+  );
+  const p256 = await createCsr((await generateKeyPair('ecdsa-p256')).privateKeyPem);
+  await assert.rejects(
+    verifyCsr(p256, 'ml-dsa-87'),
+    /must be ML-DSA-87/,
+    'a P-256 key must be rejected for an ML-DSA-87 CA',
+  );
+  await assert.rejects(
+    verifyCsr(csr, 'ecdsa-p256'),
+    /must be ECDSA P-256/,
+    'an ML-DSA-87 key must be rejected for a P-256 CA',
+  );
+  assert.ok(
+    (await verifyCsr(p256, 'ecdsa-p256')).keyHash,
+    'a P-256 key is accepted for a P-256 CA',
+  );
 });
 
 test('credentials round-trip and reject mismatched keys', async () => {
@@ -435,5 +457,131 @@ test('the JSON that credential create prints is accepted as a credential, and a 
     () => decodeCredential(JSON.stringify({ name: 'ci', credential: 'not-a-credential' })),
     /credential is not valid JSON or base64url-encoded JSON/,
     'a wrapper around a bad token still fails with the usual message',
+  );
+});
+
+test('a rotation keeps the old CA as legacy, and an interrupted swap or finish is completed on load', async () => {
+  const dir = await tmp();
+  const pki = await Pki.load(dir, true, { algorithm: 'ecdsa-p256' });
+  assert.equal(pki.algorithm, 'ecdsa-p256', 'a CA can still be created with P-256');
+  const oldCa = pki.caPem;
+  const oldKey = await fs.readFile(path.join(dir, 'ca.key'), 'utf8');
+  await pki.rotate();
+  assert.equal(pki.algorithm, 'ml-dsa-87', 'a rotation defaults to ML-DSA-87');
+  assert.equal(pki.legacyPem, oldCa, 'the old CA becomes the legacy CA');
+  assert.deepEqual(
+    pki.trustedCas,
+    [pki.caPem, oldCa],
+    'client certificates from both CAs are trusted during the rotation',
+  );
+  const legacyLeaf = await pki.issueServer({ dns: [], ip: [] }, 'legacy');
+  assert.equal(pki.issuerOf(legacyLeaf.cert), 'legacy', 'the legacy CA still signs on request');
+  assert.equal(
+    keyAlgorithm(legacyLeaf.key),
+    'ecdsa-p256',
+    'a certificate from the legacy CA gets a key of its algorithm',
+  );
+  assert.ok(
+    new crypto.X509Certificate(legacyLeaf.cert).subjectAltName?.includes(controlNameFromCa(oldCa)),
+    'the legacy server certificate names the control name clients of the legacy CA ask for',
+  );
+  await assert.rejects(pki.rotate(), /already in progress/, 'one rotation at a time');
+  const reloaded = await Pki.load(dir, false);
+  assert.equal(reloaded.legacyPem, oldCa, 'the legacy CA survives a restart');
+  await pki.finishRotation();
+  assert.equal(pki.legacyPem, null, 'finishing drops the legacy CA');
+  assert.equal(pki.issuerOf(legacyLeaf.cert), null, 'nothing from the legacy CA is recognized');
+  assert.equal((await Pki.load(dir, false)).legacyPem, null, 'and it stays dropped');
+
+  // A crash after the stage was committed but before the swap: load completes the rotation.
+  const crashed = await tmp();
+  await fs.writeFile(path.join(crashed, 'ca.key'), oldKey);
+  await fs.writeFile(path.join(crashed, 'ca.crt'), oldCa);
+  const stagedDir = await tmp();
+  const staged = await Pki.load(stagedDir, true);
+  const stagedKey = await fs.readFile(path.join(stagedDir, 'ca.key'), 'utf8');
+  await fs.writeFile(path.join(crashed, 'ca-next.key'), stagedKey);
+  await fs.writeFile(path.join(crashed, 'ca-next.crt'), staged.caPem);
+  let recovered = await Pki.load(crashed, false);
+  assert.equal(recovered.caPem, staged.caPem, 'a committed stage becomes the current CA on load');
+  assert.equal(recovered.legacyPem, oldCa, 'and the CA it replaced becomes the legacy CA');
+
+  // A crash between renaming the staged key and the staged certificate.
+  const halfway = await tmp();
+  await fs.writeFile(path.join(halfway, 'ca.key'), stagedKey);
+  await fs.writeFile(path.join(halfway, 'ca.crt'), oldCa);
+  await fs.writeFile(path.join(halfway, 'legacy-ca.key'), oldKey);
+  await fs.writeFile(path.join(halfway, 'legacy-ca.crt'), oldCa);
+  await fs.writeFile(path.join(halfway, 'ca-next.crt'), staged.caPem);
+  recovered = await Pki.load(halfway, false);
+  assert.equal(recovered.caPem, staged.caPem, 'the staged certificate joins its key');
+  assert.equal(recovered.legacyPem, oldCa, 'the legacy copy made before the swap is kept');
+
+  // An uncommitted stage (no certificate yet) is discarded.
+  const uncommitted = await tmp();
+  await fs.writeFile(path.join(uncommitted, 'ca.key'), oldKey);
+  await fs.writeFile(path.join(uncommitted, 'ca.crt'), oldCa);
+  await fs.writeFile(path.join(uncommitted, 'ca-next.key'), stagedKey);
+  recovered = await Pki.load(uncommitted, false);
+  assert.equal(recovered.caPem, oldCa, 'an uncommitted stage never replaces the CA');
+  await assert.rejects(fs.access(path.join(uncommitted, 'ca-next.key')), 'and is removed');
+
+  // An interrupted finish leaves the legacy certificate without its key.
+  const finishing = await tmp();
+  await fs.writeFile(path.join(finishing, 'ca.key'), oldKey);
+  await fs.writeFile(path.join(finishing, 'ca.crt'), oldCa);
+  await fs.writeFile(path.join(finishing, 'legacy-ca.crt'), staged.caPem);
+  recovered = await Pki.load(finishing, false);
+  assert.equal(
+    recovered.legacyPem,
+    null,
+    'a legacy certificate without its key is an interrupted finish',
+  );
+  await assert.rejects(fs.access(path.join(finishing, 'legacy-ca.crt')), 'which load completes');
+});
+
+test('keys and CSRs work with both algorithms and the algorithm is read from the material', async () => {
+  for (const algorithm of ['ml-dsa-87', 'ecdsa-p256'] as const) {
+    const keys = await generateKeyPair(algorithm);
+    assert.equal(
+      keyAlgorithm(keys.privateKeyPem),
+      algorithm,
+      `a ${algorithm} key reads as ${algorithm}`,
+    );
+    const csr = await createCsr(keys.privateKeyPem);
+    assert.ok(
+      (await verifyCsr(csr, algorithm)).keyHash,
+      `a ${algorithm} CSR verifies for a ${algorithm} CA`,
+    );
+    const pki = await Pki.load(await tmp(), true, { algorithm });
+    assert.equal(
+      certificateAlgorithm(pki.caPem),
+      algorithm,
+      `a ${algorithm} CA certificate reads as ${algorithm}`,
+    );
+    const issued = await pki.issueClient(
+      identityUri('operator', 'o1'),
+      60_000,
+      'https://c.example',
+    );
+    assert.equal(keyAlgorithm(issued.credential.key), algorithm, 'issued keys follow the CA');
+  }
+});
+
+test('the TLS probes dial the port the control URL names, and 443 when it names none', () => {
+  assert.equal(
+    tlsPort(new URL('https://control.example.com:8443')),
+    8443,
+    'an explicit port is used',
+  );
+  assert.equal(
+    tlsPort(new URL('https://control.example.com')),
+    443,
+    'a URL without a port means 443, like every other HTTPS client',
+  );
+  assert.equal(
+    tlsPort(new URL('https://control.example.com:443')),
+    443,
+    'a URL that names 443 has an empty port and still dials 443',
   );
 });

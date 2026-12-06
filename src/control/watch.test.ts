@@ -32,7 +32,7 @@ async function server() {
     controlUrl: testControlUrl,
     images: { resolve: testImageResolver },
   });
-  const httpServer = http.createServer(app);
+  const httpServer = http.createServer({ maxHeaderSize: 64 * 1024 }, app);
   attachAgentStream(app, httpServer);
   await new Promise<void>((resolve) => httpServer.listen(0, resolve));
   const base = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;

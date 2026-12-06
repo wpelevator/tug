@@ -26,7 +26,8 @@ Commands read `tug <subject> <verb> [params]`, such as `tug node add` and `tug s
 | Read the edge's logs, see which hosts have a certificate | `ingress logs`, `ingress tls` | [Ingress](#ingress) |
 | Back up and restore | `backup`, `restore` | [Backups](#backups) |
 | Back up and restore control | `control backup`, `control restore` | [Operations](#operations) |
-| Give CI or a teammate access | `credential create`, `list`, `revoke` | [Operator credentials](#operator-credentials) |
+| Give CI or a teammate access | `credential create`, `list`, `revoke`, `rotate` | [Operator credentials](#operator-credentials) |
+| Rotate control's CA (move to ML-DSA-87) | `control ca`, `control ca rotate`, `control ca finish` | [Control CA](#control-ca) |
 
 ## Arguments, options and configuration
 
@@ -411,13 +412,14 @@ With no node, both commands offer the enabled ingress nodes in a terminal and ne
 
 ## Operator credentials
 
-Scoped credentials for CI and teammates. See [Access control](access-control.md) for roles, scoping and a GitHub Actions example. All three commands need admin.
+Scoped credentials for CI and teammates. See [Access control](access-control.md) for roles, scoping and a GitHub Actions example. `create`, `list` and `revoke` need admin, and every credential may `rotate` itself.
 
 | Command | Options | What it does |
 | --- | --- | --- |
 | `tug credential create <name>` | `--role read\|deploy\|admin`, `--project <name>` (repeatable), `--select-projects`, `--expires-in-days <n>` (default and maximum `365`), `--raw` | Creates a credential and prints it once on stdout. Control keeps no copy of its private key. Without `--project` it covers all projects, and admin credentials cannot be limited. Here `--project` is the credential's scope, not the connection project. Names are 1 to 64 letters, numbers, dots, underscores or hyphens and cannot be reused after revocation. `--raw` prints only the token, for `tug credential create ci --role deploy --raw \| gh secret set TUG_CREDENTIAL`. `TUG_CREDENTIAL` accepts that token or the whole JSON output |
 | `tug credential list` | | Role, projects, creator, last use, expiry and revocation, never secrets |
 | `tug credential revoke [name]` | | Revokes at once and closes live sessions |
+| `tug credential rotate` | `--raw` | Replaces the CLI's own credential with a new key from control's current CA, keeping its name, role, projects and expiry. The old key stops working at once. A credential file (`--credential`, `TUG_CREDENTIAL_FILE` or the config) is rewritten in place. A credential from `TUG_CREDENTIAL` is printed, or only its token with `--raw`, for you to store as the new secret. If the file cannot be written, the new credential is printed instead |
 
 Use a credential anywhere one works: `TUG_CREDENTIAL=<credential> tug deploy`.
 
@@ -458,3 +460,13 @@ Node diagnostics include `ports.public`, a warning that lists containers of tug 
 | `tug control restore` | `--from-destination <url>`, `--env <name>`, `--snapshot <id>`, `--password-stdin` | Restores the newest control backup in a destination, or the named snapshot. Credential variables are read like `backup destination set` reads them, then the control password from `tug backup password --control` (`TUG_CONTROL_BACKUP_PASSWORD`, or the first stdin line with `--password-stdin`, in which case the credential variables must be in the environment). Used for this restore only |
 
 Without `--confirm`, a control restore is a preview: it checks the archive, database integrity, CA and secrets, prints what the backup holds and changes nothing. See [Control plane](control-plane.md#backup-and-restore).
+
+### Control CA
+
+| Command | Options | What it does |
+| --- | --- | --- |
+| `tug control ca` | | The CA's algorithm, fingerprint and expiry, and during a rotation the legacy CA and the nodes and credentials still on it. Needs admin |
+| `tug control ca rotate` | `--algorithm ml-dsa-87\|ecdsa-p256` (default `ml-dsa-87`) | Starts a CA rotation: a new CA signs from now on and the current one stays trusted until `finish`. Nodes on a 5.0 agent move on their own; each credential moves with `tug credential rotate`. Refused while a rotation is in progress |
+| `tug control ca finish` | `--force` | Deletes the legacy CA. Refused, naming them, while nodes or credentials still hold its certificates; `--force` cuts them off |
+
+[Cryptography](cryptography.md#move-an-installation-to-ml-dsa-87) walks through a rotation from ECDSA P-256 to ML-DSA-87.

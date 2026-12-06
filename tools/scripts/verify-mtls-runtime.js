@@ -44,7 +44,7 @@ const listener = https.createServer(
 await new Promise((r) => listener.listen(0, '127.0.0.1', r));
 const port = listener.address().port;
 
-await check('csr round trip (WebCrypto P-256)', async () => {
+await check('csr round trip (WebCrypto ML-DSA-87, the default CA algorithm)', async () => {
   const keys = await generateKeyPair();
   const csr = await createCsr(keys.privateKeyPem);
   const signed = await pki.signClientCsr(csr, identityUri('node', 'node_x'), 86_400_000);

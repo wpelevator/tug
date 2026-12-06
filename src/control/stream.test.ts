@@ -33,7 +33,7 @@ async function server(liveStartTimeoutMs?: number) {
     images: { resolve: testImageResolver },
   });
   // HTTP-level stream tests skip TLS and use the identity seam; mTLS upgrades are covered in control.mtls.test.ts.
-  const httpServer = http.createServer(app);
+  const httpServer = http.createServer({ maxHeaderSize: 64 * 1024 }, app);
   attachAgentStream(app, httpServer);
   await new Promise<void>((resolve) => httpServer.listen(0, resolve));
   const base = `http://127.0.0.1:${(httpServer.address() as AddressInfo).port}`;

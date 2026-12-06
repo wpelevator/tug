@@ -53,6 +53,16 @@ Four defaults changed so that a deploy does what the Compose file says and a gre
 
 Control 4.0 reads the database written by 3.x and changes no table. A destination set to `--retention external` is one row in `meta`, because one setting needs no migration. A 3.x CLI is refused by a 4.0 control, and a 4.0 CLI refuses a 3.x control, so the CLI and control never run mixed. A 3.x agent is not refused: it keeps serving a 4.0 control until its node is upgraded, and until then it prunes on every run, ignores `--retention external`, reports no retention outcome and does not know the `backup.maintain`, `backup.unlock` and `backup.forget` jobs. `tug upgrade` upgrades control and then every node, so run it through to the end, and upgrade nodes before relying on `backup verify`, `backup unlock` or `restore remove`.
 
+## Upgrading to 5.0: post-quantum signatures
+
+A new control creates an ML-DSA-87 CA, and every certificate it issues carries an ML-DSA-87 key ([Cryptography](cryptography.md#signatures)). An existing control keeps its ECDSA P-256 CA and works as before until you rotate it. 5.0 is a new major, so the CLI, control and agents move together, as for 4.0:
+
+1. Run every CLI, CI runner and laptop on Node 24.19 or newer from nodejs.org. The CLI refuses older Node, and a Node that links an OpenSSL older than 3.5 cannot verify an ML-DSA control.
+2. Upgrade with `tug upgrade` from a 5.0 CLI ([Upgrade control and nodes](upgrades.md)), through to the last node. The image runs Node 26.
+3. When ready, move to ML-DSA-87 with `tug control ca rotate`, `tug credential rotate` for each credential and `tug control ca finish` ([Move an installation to ML-DSA-87](cryptography.md#move-an-installation-to-ml-dsa-87)). Nodes on a 4.x agent are not asked to rekey, which is why step 2 comes first.
+
+Control 5.0 reads the database written by 4.x and adds the columns a rotation needs: which CA certified each node and credential, and a node's next key. Rows from 4.x read as the P-256 CA. A control backup from 4.x restores on 5.0. A backup taken from an ML-DSA control holds keys that 4.x cannot read, so it restores only on 5.0 or newer. `GET /api/v1/ca`, `POST /api/v1/ca/rotate`, `POST /api/v1/ca/finish`, `POST /api/v1/credentials/rotate` and `POST /agent/v1/rekey` are new routes, and `WorkResponse` has an optional `rekey`. `agent identity` takes `--algorithm`, and an ML-DSA control refuses a P-256 CSR with `400`.
+
 ## What 1.0 freezes
 
 From 1.0.0 these are public contracts. Inside one major they change only compatibly, and a breaking change is a new major announced in the changelog:

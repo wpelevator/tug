@@ -1,6 +1,6 @@
 # Post-quantum signatures: replacing ECDSA P-256 (evaluation)
 
-Status: evaluated 6 December 2026 against `3a38a40`; not built. Hybrid post-quantum key exchange is in place ([Cryptography](cryptography.md#key-exchange)). This record compares replacements for the ECDSA P-256 certificates of control's private CA, with measurements on tug's own TLS settings and certificate code, and proposes a migration. It is listed under [Later](roadmap.md#later--only-if-needed) in the roadmap.
+Status: evaluated 6 December 2026 against `3a38a40`; built in 5.0 with ML-DSA-87 for the CA and every leaf ([Outcome](#outcome)). The SLH-DSA root is not built. This record compares replacements for the ECDSA P-256 certificates of control's private CA, with measurements on tug's own TLS settings and certificate code, and the migration plan it led to. The operator guide is [Cryptography](cryptography.md#signatures).
 
 ## Verdict
 
@@ -108,7 +108,17 @@ Through tug's code path on both versions, WebCrypto keys with `@peculiar/x509` 3
 3. New installations default to the post-quantum profile, and existing ones migrate with the rotation command. Shorten the CA lifetime once rotation is routine.
 4. Optional, needs a major: refuse classical key exchange on the control port.
 
+## Outcome
+
+5.0 shipped steps 1 to 3 in one major, with these differences from the plan:
+
+- No CA bundle in credentials. A credential pins one CA, and during a rotation control picks the server chain by the control name a client asks for (SNI), so `controlNameFromCa` stays a function of one CA and the credential file stays `v: 1`. On Node 24 an ML-DSA default context keeps its certificate when SNI selects a P-256 context, so the legacy chain is the default context and the current chain is selected by name. A PEM string that mixes ML-DSA and ECDSA CAs makes Node refuse every client certificate, so control passes its trusted CAs as a list.
+- Nodes rekey instead of waiting for renewal. A work response asks a node on the retiring CA to rekey, the new key is stored as the node's next key and replaces the old one on its first connection, so neither side's crash locks a node out.
+- Operator credentials cannot move on their own, because control never holds their private keys. Each holder runs `tug credential rotate`, and a CI secret has to be replaced by hand: that is the part of a rotation that needs people. `tug control ca` lists who is left, and `finish` refuses until the list is empty unless `--force` is given.
+- The default changed with the major instead of after an opt-in minor, because a 5.0 control's ML-DSA backup cannot be read by 4.x anyway.
+
+Step 4 (refusing classical key exchange) is not done.
+
 ## Open questions
 
 - Whether the standalone binary's runtime (Bun, BoringSSL) negotiates X25519MLKEM768 and accepts ML-DSA certificates ([Standalone binary](standalone-binary.md)).
-- How `controlNameFromCa` should choose among several pinned CAs during rotation.

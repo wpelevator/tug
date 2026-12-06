@@ -3,7 +3,9 @@ import { selectResource } from './selection.ts';
 import type { Command } from 'commander';
 import { Option } from 'commander';
 import { ROLES } from '../../roles.ts';
-import { collectList, print, request } from './context.ts';
+import { collectList, loadCfg, print, request } from './context.ts';
+import { decodeCredential, writeFileDurable } from '../../pki.ts';
+import { errMessage } from '../../errors.ts';
 import { err, out } from '../runtime.ts';
 import type { CliRuntime } from '../runtime.ts';
 
@@ -89,6 +91,45 @@ export function registerCredential(rt: CliRuntime, program: Command): void {
         else print(rt, created);
       },
     );
+  credential
+    .command('rotate')
+    .description(
+      "replace this CLI's own credential with a new key from control's current CA, keeping its name, role, projects and expiry; the old key stops working at once. A credential file is rewritten in place; one from TUG_CREDENTIAL is printed for you to store",
+    )
+    .option('--raw', 'print only the new credential token (for a TUG_CREDENTIAL secret)')
+    .action(async (o: { raw?: boolean }) => {
+      const cfg = loadCfg(rt);
+      const rotated = await request<{ name: string; credential: string }>(
+        rt,
+        'POST',
+        '/api/v1/credentials/rotate',
+        {},
+      );
+      const credential = decodeCredential(rotated.credential);
+      if (cfg.credentialFile) {
+        try {
+          await writeFileDurable(
+            cfg.credentialFile,
+            `${JSON.stringify(credential, null, 2)}\n`,
+            0o600,
+          );
+          err(rt, `credential ${rotated.name} rotated; ${cfg.credentialFile} holds the new key`);
+          if (!o.raw) return print(rt, { ok: true, name: rotated.name, file: cfg.credentialFile });
+        } catch (e) {
+          // The old key is already dead: never lose the only copy of the new one.
+          err(
+            rt,
+            `credential ${rotated.name} rotated, but writing ${cfg.credentialFile} failed (${errMessage(e)}); store the credential printed below`,
+          );
+        }
+      } else
+        err(
+          rt,
+          `credential ${rotated.name} rotated; store the credential below now (for example as the TUG_CREDENTIAL secret): the old one no longer works`,
+        );
+      if (o.raw) out(rt, rotated.credential);
+      else print(rt, rotated);
+    });
   credential
     .command('list')
     .description(

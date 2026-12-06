@@ -2,15 +2,17 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
+  DEFAULT_SIGNATURE_ALGORITHM,
   createCsr,
   generateKeyPair,
   identityUri,
+  keyAlgorithm,
   parseCredential,
   validateInstalledCertificate,
   writeFileDurable,
 } from '../pki.ts';
-import type { Credential, PersistHooks } from '../pki.ts';
-import type { IdentityResponse } from '../protocol.ts';
+import type { Credential, PersistHooks, SignatureAlgorithm } from '../pki.ts';
+import type { IdentityResponse, RekeyResponse } from '../protocol.ts';
 
 /** The agent's persisted identity: the common credential plus the node it names. */
 export interface AgentDocument extends Credential {
@@ -24,6 +26,8 @@ interface PendingDocument {
 
 export const agentFile = (stateDir: string) => path.join(stateDir, 'agent.json');
 export const pendingFile = (stateDir: string) => path.join(stateDir, 'agent-pending.json');
+/** The key a CA rotation moves this node to, kept until the new certificate is installed so a retry reuses it. */
+export const rekeyFile = (stateDir: string) => path.join(stateDir, 'agent-rekey.json');
 
 const NO_AGENT_IDENTITY =
   'this node has no identity: run `tug node add`, `tug node enroll` or `tug node repair` from an operator lifecycle';
@@ -62,11 +66,12 @@ export async function loadAgentDocument(stateDir: string): Promise<AgentDocument
   }
 }
 
-async function pendingKey(stateDir: string): Promise<string> {
-  const existing = (await readJson(pendingFile(stateDir))) as PendingDocument | null;
-  if (existing?.key) return existing.key;
-  const keys = await generateKeyPair();
-  await writeFileDurable(pendingFile(stateDir), JSON.stringify({ v: 1, key: keys.privateKeyPem }));
+/** The key in `file` when it uses `algorithm`, else a new one of `algorithm` saved there first. */
+async function savedKey(file: string, algorithm: SignatureAlgorithm): Promise<string> {
+  const existing = (await readJson(file)) as PendingDocument | null;
+  if (existing?.key && keyAlgorithm(existing.key) === algorithm) return existing.key;
+  const keys = await generateKeyPair(algorithm);
+  await writeFileDurable(file, JSON.stringify({ v: 1, key: keys.privateKeyPem }));
   return keys.privateKeyPem;
 }
 
@@ -79,10 +84,13 @@ async function pendingKey(stateDir: string): Promise<string> {
  * what `install-cert` validates the response against. An agent enrolled as another node is refused, because a second
  * node must never share its key. Without `current`, or on a host with no installed identity, a pending key is
  * generated as before, and `node replace` therefore rotates the key.
+ *
+ * `algorithm` is the algorithm of control's signing CA, which a new key must use. An installed key is reused whatever
+ * its algorithm: control signs it with the CA it belongs to.
  */
 export async function agentIdentityCsr(
   stateDir: string,
-  options: { current?: string } = {},
+  options: { current?: string; algorithm?: SignatureAlgorithm } = {},
 ): Promise<string> {
   if (options.current !== undefined) {
     const installed = await loadAgentDocument(stateDir);
@@ -95,7 +103,9 @@ export async function agentIdentityCsr(
       return createCsr(installed.key);
     }
   }
-  return createCsr(await pendingKey(stateDir));
+  return createCsr(
+    await savedKey(pendingFile(stateDir), options.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM),
+  );
 }
 
 /** Validates an identity response against the pending key and durably installs it as the agent document. */
@@ -165,5 +175,35 @@ export async function renewCertificate(
   });
   const next: AgentDocument = { ...doc, cert: certificate };
   await writeFileDurable(agentFile(stateDir), JSON.stringify(next), 0o600, hooks);
+  return next;
+}
+
+/**
+ * Moves the node to control's new CA after a rotation: a fresh key of `algorithm` (saved before it is sent, so a retry
+ * after a crash sends the same key), a certificate for it from the new CA, then the document saved with the new CA. Control
+ * keeps the old key valid until the new one connects, so failing anywhere here leaves the node working on its old identity.
+ */
+export async function rekeyCertificate(
+  stateDir: string,
+  doc: AgentDocument,
+  algorithm: SignatureAlgorithm,
+  post: (csr: string) => Promise<RekeyResponse>,
+  hooks: PersistHooks = {},
+): Promise<AgentDocument> {
+  const key = await savedKey(rekeyFile(stateDir), algorithm);
+  const response = await post(await createCsr(key));
+  validateInstalledCertificate({
+    cert: response.certificate,
+    ca: response.ca,
+    keyPem: key,
+    uri: identityUri('node', doc.nodeId),
+  });
+  const next: AgentDocument = {
+    ...parseCredential({ v: 1, url: doc.url, ca: response.ca, cert: response.certificate, key }),
+    nodeId: doc.nodeId,
+    nodeName: doc.nodeName,
+  };
+  await writeFileDurable(agentFile(stateDir), JSON.stringify(next), 0o600, hooks);
+  await fs.rm(rekeyFile(stateDir), { force: true });
   return next;
 }

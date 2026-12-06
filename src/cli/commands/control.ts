@@ -3,6 +3,7 @@ import { withProgress } from '../progress.ts';
 import { formatBytes } from './backup.ts';
 import { runProcess, runStep, SshHostKeyError, sshHostKeyHint, STAGE_MARKER } from '../process.ts';
 import type { Command } from 'commander';
+import { Option } from 'commander';
 import { canPrompt, confirm } from '../prompt.ts';
 import { CONTROL_CONTAINER, defaultControlUrl, shellQuote as sh } from '../install.ts';
 import type { StepProgress } from '../process.ts';
@@ -23,7 +24,16 @@ import {
 } from '../upgrade.ts';
 import type { ControlInstall } from '../upgrade.ts';
 import { defaultImage, resolveImage } from '../../images/image.ts';
-import { decodeCredential, fingerprintPem, writeFileDurable } from '../../pki.ts';
+import {
+  DEFAULT_SIGNATURE_ALGORITHM,
+  SIGNATURE_ALGORITHMS,
+  algorithmLabel,
+  decodeCredential,
+  fingerprintPem,
+  writeFileDurable,
+} from '../../pki.ts';
+import type { SignatureAlgorithm } from '../../pki.ts';
+import type { CaStatus } from '../../protocol.ts';
 import { loadTemplate } from '../load-template.ts';
 import { errMessage } from '../../errors.ts';
 import { CONTROL_BACKUP_WAIT_MS } from '../../protocol.ts';
@@ -565,6 +575,66 @@ function noteRestart(rt: CliRuntime, result: unknown): void {
   if ((result as { restartRequired?: boolean } | null)?.restartRequired) err(rt, RESTART_NOTE);
 }
 
+/** Prints a CA status with what to do next, then the JSON result. */
+function reportCa(rt: CliRuntime, status: CaStatus): void {
+  const line = (ca: CaStatus['current']) =>
+    `${algorithmLabel(ca.algorithm)}, fingerprint ${ca.fingerprint.slice(0, 16)}, expires ${ca.notAfter.slice(0, 10)}`;
+  const lines = [`current CA: ${line(status.current)}`];
+  if (status.legacy) {
+    lines.push(`legacy CA:  ${line(status.legacy)} (rotation in progress)`);
+    const { nodes, credentials } = status.pending;
+    if (nodes.length)
+      lines.push(`  nodes still on it, moving at their next poll: ${nodes.join(', ')}`);
+    if (credentials.length)
+      lines.push(
+        `  credentials still on it: ${credentials.join(', ')}; run tug credential rotate with each`,
+      );
+    lines.push(
+      nodes.length || credentials.length
+        ? '  tug control ca finish drops the legacy CA once this list is empty'
+        : '  nothing depends on the legacy CA: run tug control ca finish',
+    );
+  }
+  err(rt, lines.join('\n'));
+  print(rt, status);
+}
+
+function registerCa(rt: CliRuntime, control: Command): void {
+  const ca = control
+    .command('ca')
+    .description(
+      "show control's CA and rotate it: `rotate` starts using a new CA while the old one stays trusted, nodes move to the new one on their own, operators run `tug credential rotate`, and `finish` drops the old CA",
+    );
+  ca.command('status', { isDefault: true })
+    .description(
+      'show the CA, its algorithm and, during a rotation, what still depends on the old CA',
+    )
+    .action(async () => reportCa(rt, await request<CaStatus>(rt, 'GET', '/api/v1/ca')));
+  ca.command('rotate')
+    .description(
+      'create a new CA that signs from now on; the current CA stays trusted, and keeps signing for what still holds its certificates, until `tug control ca finish`. Rotating from ECDSA P-256 to ML-DSA-87 is how an installation from before 5.0 moves to post-quantum signatures',
+    )
+    .addOption(
+      new Option('--algorithm <algorithm>', 'signature algorithm of the new CA')
+        .choices([...SIGNATURE_ALGORITHMS])
+        .default(DEFAULT_SIGNATURE_ALGORITHM),
+    )
+    .action(async (o: { algorithm: SignatureAlgorithm }) =>
+      reportCa(
+        rt,
+        await request<CaStatus>(rt, 'POST', '/api/v1/ca/rotate', { algorithm: o.algorithm }),
+      ),
+    );
+  ca.command('finish')
+    .description(
+      'drop the old CA after a rotation; refused while nodes or credentials still hold its certificates, unless --force cuts them off',
+    )
+    .option('--force', 'drop the old CA even though nodes or credentials still depend on it')
+    .action(async (o: { force?: boolean }) =>
+      reportCa(rt, await request<CaStatus>(rt, 'POST', '/api/v1/ca/finish', { force: !!o.force })),
+    );
+}
+
 export function registerControl(rt: CliRuntime, program: Command): void {
   const description =
     'install the control plane on a Docker-capable host over SSH and import the root credential into the local config; it listens for mTLS only, so front it with TCP passthrough rather than a terminating proxy';
@@ -628,6 +698,7 @@ export function registerControl(rt: CliRuntime, program: Command): void {
       }),
     );
   addSetup(rt, program, 'shortcut for `tug control setup`');
+  registerCa(rt, control);
   const backup = control
     .command('backup')
     .description(

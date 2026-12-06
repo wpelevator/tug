@@ -53,6 +53,13 @@ export interface NodeRow {
   labels_json: string | null;
   /** SHA-256 of the node key's SubjectPublicKeyInfo: the identity the node is authorized by. */
   key_hash: string | null;
+  /**
+   * The key a CA rotation is moving the node to: certified by the new CA and accepted alongside `key_hash` until the
+   * node first connects with it, which promotes it. Null outside a rekey.
+   */
+  next_key_hash: string | null;
+  /** Fingerprint of the CA that certified `key_hash`; null for a node certified before 5.0, by the CA it had then. */
+  ca_hash: string | null;
   disabled_at: string | null;
   cert_not_after: string | null;
   last_renewed_at: string | null;
@@ -321,6 +328,17 @@ CREATE INDEX IF NOT EXISTS project_domains_project ON project_domains(project_id
 CREATE TABLE IF NOT EXISTS project_vars(id TEXT PRIMARY KEY, project_id TEXT NOT NULL, name TEXT NOT NULL, encrypted_value TEXT NOT NULL, version INTEGER NOT NULL, created_at TEXT, updated_at TEXT, UNIQUE(project_id, name));
 `);
       addColumnIfMissing(db, 'deployments', 'values_json', 'TEXT');
+    },
+  },
+  {
+    version: 4,
+    name: 'ca-rotation',
+    // A CA rotation needs to know which principals still hold certificates from the CA it retires, and a node moves to
+    // its new key in two steps so a crash on either side never locks it out. NULL means the CA in place before 5.0.
+    up: (db) => {
+      addColumnIfMissing(db, 'nodes', 'ca_hash', 'TEXT');
+      addColumnIfMissing(db, 'nodes', 'next_key_hash', 'TEXT');
+      addColumnIfMissing(db, 'operator_credentials', 'ca_hash', 'TEXT');
     },
   },
 ];

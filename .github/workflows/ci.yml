@@ -20,8 +20,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # engines.node is the oldest version: the first Node 24 that reports the negotiated TLS group, on OpenSSL 3.5 with
-        # native ML-DSA, so tests assert hybrid post-quantum key exchange. .nvmrc is the one used for development.
+        # engines.node is the oldest version: the first Node 24 that reports the negotiated TLS group, so tests assert hybrid
+        # post-quantum key exchange. 26 is what the image runs. .nvmrc is the one used for development.
         node: ['24.19.0', 24, 26]
     steps:
       - uses: actions/checkout@v7

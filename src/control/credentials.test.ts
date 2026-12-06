@@ -323,6 +323,11 @@ const SAMPLES: Record<string, { path: string; body?: unknown }> = {
   'POST /api/v1/credentials': { path: '/api/v1/credentials', body: {} },
   'GET /api/v1/credentials': { path: '/api/v1/credentials' },
   'DELETE /api/v1/credentials/:name': { path: '/api/v1/credentials/ghost' },
+  'POST /api/v1/credentials/rotate': { path: '/api/v1/credentials/rotate', body: {} },
+  'GET /api/v1/ca': { path: '/api/v1/ca' },
+  // An unknown algorithm and no rotation in progress: the role check runs without changing the CA.
+  'POST /api/v1/ca/rotate': { path: '/api/v1/ca/rotate', body: { algorithm: 'none' } },
+  'POST /api/v1/ca/finish': { path: '/api/v1/ca/finish', body: {} },
 };
 
 test('every operator route enforces its declared role for read, deploy and admin credentials', async () => {
@@ -340,6 +345,9 @@ test('every operator route enforces its declared role for read, deploy and admin
       const method = key.split(' ')[0];
       for (const role of ROLES) {
         const res = await s.call(tokens[role], method, sample.path, sample.body);
+        // Rotating replaces the caller's credential, so later routes use the new one.
+        if (key === 'POST /api/v1/credentials/rotate' && res.status === 200)
+          tokens[role] = res.body.credential as string;
         if (hasRole({ name: 'x', role, projects: null }, required))
           assert.ok(
             ![401, 403].includes(res.status),

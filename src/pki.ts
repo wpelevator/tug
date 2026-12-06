@@ -8,11 +8,53 @@ import * as x509 from '@peculiar/x509';
 
 type CryptoKey = crypto.webcrypto.CryptoKey;
 type CryptoKeyPair = crypto.webcrypto.CryptoKeyPair;
-type EcKeyAlgorithm = { name: string; namedCurve: string };
+type KeyAlgorithm = { name: string; namedCurve?: string };
 x509.cryptoProvider.set(crypto.webcrypto as never);
 
-const SIGNING = { name: 'ECDSA', hash: 'SHA-256' } as const;
-const KEY_ALG = { name: 'ECDSA', namedCurve: 'P-256' } as const;
+/**
+ * The signature algorithms a tug CA and its certificates can use. ML-DSA-87 (FIPS 204, NIST level 5) is what a new
+ * installation creates; ECDSA P-256 is what every installation before 5.0 created, and it keeps working until the
+ * operator rotates the CA ([Cryptography](../docs/cryptography.md)). A certificate's key always uses the algorithm of
+ * the CA that signs it, so one installation never mixes them outside a rotation.
+ */
+export const SIGNATURE_ALGORITHMS = ['ml-dsa-87', 'ecdsa-p256'] as const;
+export type SignatureAlgorithm = (typeof SIGNATURE_ALGORITHMS)[number];
+export const DEFAULT_SIGNATURE_ALGORITHM: SignatureAlgorithm = 'ml-dsa-87';
+export const isSignatureAlgorithm = (value: unknown): value is SignatureAlgorithm =>
+  SIGNATURE_ALGORITHMS.includes(value as SignatureAlgorithm);
+const PROFILES: Record<
+  SignatureAlgorithm,
+  { label: string; key: KeyAlgorithm; signing: { name: string; hash?: string } }
+> = {
+  'ml-dsa-87': { label: 'ML-DSA-87', key: { name: 'ML-DSA-87' }, signing: { name: 'ML-DSA-87' } },
+  'ecdsa-p256': {
+    label: 'ECDSA P-256',
+    key: { name: 'ECDSA', namedCurve: 'P-256' },
+    signing: { name: 'ECDSA', hash: 'SHA-256' },
+  },
+};
+/** The display name of an algorithm, such as `ML-DSA-87`. */
+export const algorithmLabel = (algorithm: SignatureAlgorithm): string => PROFILES[algorithm].label;
+
+function algorithmOfKey(key: crypto.KeyObject): SignatureAlgorithm {
+  if (key.asymmetricKeyType === 'ml-dsa-87') return 'ml-dsa-87';
+  if (key.asymmetricKeyType === 'ec' && key.asymmetricKeyDetails?.namedCurve === 'prime256v1')
+    return 'ecdsa-p256';
+  throw new Error(
+    `unsupported key type ${key.asymmetricKeyType ?? 'unknown'}; tug uses ML-DSA-87 or ECDSA P-256`,
+  );
+}
+/** The signature algorithm of a PEM private key. */
+export const keyAlgorithm = (privateKeyPem: string): SignatureAlgorithm =>
+  algorithmOfKey(crypto.createPrivateKey(privateKeyPem));
+/** The algorithm of a certificate's key; for a CA certificate this is also the algorithm everything it signs uses. */
+export const certificateAlgorithm = (certPem: string): SignatureAlgorithm =>
+  algorithmOfKey(new crypto.X509Certificate(certPem).publicKey);
+function csrAlgorithm(alg: KeyAlgorithm): SignatureAlgorithm | null {
+  if (alg.name === 'ML-DSA-87') return 'ml-dsa-87';
+  if (alg.name === 'ECDSA' && alg.namedCurve === 'P-256') return 'ecdsa-p256';
+  return null;
+}
 const MINUTE = 60_000;
 const DAY = 86_400_000;
 /** `notBefore` is back-dated so a host whose clock runs slightly slow can still install and renew. */
@@ -142,8 +184,10 @@ export interface KeyPair {
   privateKey: CryptoKey;
 }
 
-export async function generateKeyPair(): Promise<KeyPair> {
-  const keys = (await crypto.webcrypto.subtle.generateKey(KEY_ALG, true, [
+export async function generateKeyPair(
+  algorithm: SignatureAlgorithm = DEFAULT_SIGNATURE_ALGORITHM,
+): Promise<KeyPair> {
+  const keys = (await crypto.webcrypto.subtle.generateKey(PROFILES[algorithm].key, true, [
     'sign',
     'verify',
   ])) as CryptoKeyPair;
@@ -155,23 +199,28 @@ export async function generateKeyPair(): Promise<KeyPair> {
   };
 }
 
-export async function importPrivateKey(pem: string): Promise<CryptoKeyPair> {
+/** Imports a PEM private key of either algorithm, with its public half and the algorithm it uses. */
+export async function importPrivateKey(
+  pem: string,
+): Promise<CryptoKeyPair & { algorithm: SignatureAlgorithm }> {
+  const key = crypto.createPrivateKey(pem);
+  const algorithm = algorithmOfKey(key);
+  const alg = PROFILES[algorithm].key;
   const privateKey = await crypto.webcrypto.subtle.importKey(
     'pkcs8',
-    pemToDer(pem),
-    KEY_ALG,
+    key.export({ type: 'pkcs8', format: 'der' }),
+    alg,
     true,
     ['sign'],
   );
-  const jwk = await crypto.webcrypto.subtle.exportKey('jwk', privateKey);
   const publicKey = await crypto.webcrypto.subtle.importKey(
-    'jwk',
-    { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
-    KEY_ALG,
+    'spki',
+    crypto.createPublicKey(key).export({ type: 'spki', format: 'der' }),
+    alg,
     true,
     ['verify'],
   );
-  return { privateKey, publicKey };
+  return { privateKey, publicKey, algorithm };
 }
 
 const toPem = (der: Buffer, label: string): string =>
@@ -179,40 +228,47 @@ const toPem = (der: Buffer, label: string): string =>
     .toString('base64')
     .replace(/(.{64})/g, '$1\n')
     .trimEnd()}\n-----END ${label}-----\n`;
-function pemToDer(pem: string): Buffer {
-  return Buffer.from(pem.replace(/-----[^-]+-----/g, '').replace(/\s+/g, ''), 'base64');
-}
 
-/** A PEM CSR for the key; the requester's subject is irrelevant because control assigns identities. */
+/** A PEM CSR for the key, signed with its own algorithm; the requester's subject is irrelevant because control assigns identities. */
 export async function createCsr(privateKeyPem: string): Promise<string> {
-  const keys = await importPrivateKey(privateKeyPem);
+  const { algorithm, ...keys } = await importPrivateKey(privateKeyPem);
   const csr = await x509.Pkcs10CertificateRequestGenerator.create({
     name: 'CN=tug',
     keys,
-    signingAlgorithm: SIGNING,
+    signingAlgorithm: PROFILES[algorithm].signing,
   });
   return csr.toString('pem');
 }
 
-/** Parses a CSR, verifies its signature and requires a P-256 key. Returns the key hash and public key. */
+/** A certificate request control refuses: the requester's fault, so control answers 400. */
+export class CsrError extends Error {
+  readonly status = 400;
+}
+
+/**
+ * Parses a CSR, verifies its signature and requires a key of `algorithm`, the algorithm of the CA that will sign it.
+ * Returns the key hash and public key. ML-DSA-87 requests are about 7 KB of PEM, hence the 16 KiB bound.
+ */
 export async function verifyCsr(
   csrPem: unknown,
+  algorithm: SignatureAlgorithm,
 ): Promise<{ keyHash: string; publicKey: CryptoKey }> {
-  if (typeof csrPem !== 'string' || csrPem.length > 8192)
-    throw new Error('csr must be a PEM string');
+  if (typeof csrPem !== 'string' || csrPem.length > 16384)
+    throw new CsrError('csr must be a PEM string');
   let csr: x509.Pkcs10CertificateRequest;
   try {
     csr = new x509.Pkcs10CertificateRequest(csrPem);
   } catch (e) {
-    throw new Error('csr is not a valid PKCS#10 request', { cause: e });
+    throw new CsrError('csr is not a valid PKCS#10 request', { cause: e });
   }
-  if (!(await csr.verify())) throw new Error('csr signature is invalid');
-  const alg = csr.publicKey.algorithm as EcKeyAlgorithm;
-  if (alg.name !== 'ECDSA' || alg.namedCurve !== 'P-256')
-    throw new Error('csr key must be ECDSA P-256');
+  if (!(await csr.verify())) throw new CsrError('csr signature is invalid');
+  if (csrAlgorithm(csr.publicKey.algorithm as KeyAlgorithm) !== algorithm)
+    throw new CsrError(
+      `csr key must be ${algorithmLabel(algorithm)}, the algorithm of control's CA`,
+    );
   return {
     keyHash: hashSpki(new Uint8Array(csr.publicKey.rawData)),
-    publicKey: await csr.publicKey.export(KEY_ALG, ['verify']),
+    publicKey: await csr.publicKey.export(PROFILES[algorithm].key, ['verify']),
   };
 }
 
@@ -235,82 +291,254 @@ export function serverNames(controlUrl: string, extras: string[] = []): SubjectN
 export const namesKey = (names: SubjectNames): string =>
   JSON.stringify([[...names.dns].sort(), [...names.ip].sort()]);
 
-export class Pki {
-  readonly caPem: string;
-  private readonly caCert: x509.X509Certificate;
-  private readonly caKey: CryptoKey;
+/** One CA: its PEM certificate, parsed certificate, signing key and algorithm. */
+interface CaMaterial {
+  pem: string;
+  cert: x509.X509Certificate;
+  key: CryptoKey;
+  algorithm: SignatureAlgorithm;
+}
 
-  private constructor(caPem: string, caCert: x509.X509Certificate, caKey: CryptoKey) {
-    this.caPem = caPem;
-    this.caCert = caCert;
-    this.caKey = caKey;
+/** Which CA signs: the current one, or the one a rotation is retiring. */
+export type CaRole = 'current' | 'legacy';
+
+/** What clients and operators see of one CA. */
+export interface CaSummary {
+  algorithm: SignatureAlgorithm;
+  fingerprint: string;
+  notAfter: string;
+  controlName: string;
+}
+
+const caFiles = (dir: string, base: 'ca' | 'ca-next' | 'legacy-ca') => ({
+  key: path.join(dir, `${base}.key`),
+  cert: path.join(dir, `${base}.crt`),
+});
+const readOptional = (file: string): Promise<string | null> =>
+  fs.readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null;
+    throw e;
+  });
+async function syncDir(dir: string): Promise<void> {
+  const handle = await fs.open(dir, 'r').catch(() => null);
+  if (!handle) return;
+  await handle.sync().catch(() => {});
+  await handle.close();
+}
+
+/**
+ * Completes a CA rotation that was staged in `ca-next.*`. The stage is committed once `ca-next.crt` exists (it is written
+ * after the key); the retiring CA is copied to `legacy-ca.*` before the stage is renamed over `ca.*`. Every step can be
+ * repeated, so a crash at any point leaves either the old CA alone or both CAs in place, never a key without its
+ * certificate.
+ */
+async function completeStagedRotation(dir: string): Promise<void> {
+  const next = caFiles(dir, 'ca-next');
+  const current = caFiles(dir, 'ca');
+  const legacy = caFiles(dir, 'legacy-ca');
+  const [stagedKey, stagedCert] = await Promise.all([
+    readOptional(next.key),
+    readOptional(next.cert),
+  ]);
+  if (stagedCert === null) {
+    // An uncommitted stage: the rotation never happened.
+    if (stagedKey !== null) await fs.rm(next.key, { force: true });
+    return;
+  }
+  if (stagedKey !== null) {
+    // The swap has not started, so ca.* is still the CA being retired.
+    await writeFileDurable(legacy.key, await fs.readFile(current.key, 'utf8'), 0o600);
+    await writeFileDurable(legacy.cert, await fs.readFile(current.cert, 'utf8'), 0o644);
+    await fs.rename(next.key, current.key);
+  }
+  await fs.rename(next.cert, current.cert);
+  await syncDir(dir);
+}
+
+async function loadCaMaterial(
+  dir: string,
+  base: 'ca' | 'legacy-ca',
+  keyPem: string,
+  certPem: string,
+): Promise<CaMaterial> {
+  try {
+    const cert = new x509.X509Certificate(certPem);
+    const { privateKey, publicKey, algorithm } = await importPrivateKey(keyPem);
+    const same =
+      hashSpki(new Uint8Array(cert.publicKey.rawData)) ===
+      hashSpki(Buffer.from(await crypto.webcrypto.subtle.exportKey('spki', publicKey)));
+    if (!same) throw new Error('CA key does not match the CA certificate');
+    return { pem: certPem, cert, key: privateKey, algorithm };
+  } catch (e) {
+    throw new Error(
+      `corrupt ${base === 'ca' ? 'CA' : 'legacy CA'} material in ${dir}: ${e instanceof Error ? e.message : String(e)}`,
+      { cause: e },
+    );
+  }
+}
+
+/** A new self-signed CA of `algorithm`, as PEM key and certificate. */
+async function generateCa(algorithm: SignatureAlgorithm): Promise<{ key: string; cert: string }> {
+  const keys = (await crypto.webcrypto.subtle.generateKey(PROFILES[algorithm].key, true, [
+    'sign',
+    'verify',
+  ])) as CryptoKeyPair;
+  const now = Date.now();
+  const cert = await x509.X509CertificateGenerator.createSelfSigned({
+    serialNumber: serial(),
+    name: 'CN=Tug CA',
+    notBefore: new Date(now - BACKDATE_MS),
+    notAfter: new Date(now + CA_LIFETIME_MS),
+    signingAlgorithm: PROFILES[algorithm].signing,
+    keys,
+    extensions: [
+      new x509.BasicConstraintsExtension(true, 0, true),
+      new x509.KeyUsagesExtension(
+        x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,
+        true,
+      ),
+      await x509.SubjectKeyIdentifierExtension.create(keys.publicKey),
+    ],
+  });
+  const pkcs8 = Buffer.from(await crypto.webcrypto.subtle.exportKey('pkcs8', keys.privateKey));
+  return { key: toPem(pkcs8, 'PRIVATE KEY'), cert: cert.toString('pem') };
+}
+
+const summarize = (ca: CaMaterial): CaSummary => ({
+  algorithm: ca.algorithm,
+  fingerprint: hashSpki(new Uint8Array(ca.cert.publicKey.rawData)),
+  notAfter: ca.cert.notAfter.toISOString(),
+  controlName: controlNameFromCa(ca.pem),
+});
+
+export class Pki {
+  private readonly dir: string;
+  private current: CaMaterial;
+  private retiring: CaMaterial | null;
+
+  private constructor(dir: string, current: CaMaterial, retiring: CaMaterial | null) {
+    this.dir = dir;
+    this.current = current;
+    this.retiring = retiring;
   }
 
+  /** The PEM of the CA that signs new certificates: the one new credentials pin. */
+  get caPem(): string {
+    return this.current.pem;
+  }
+  get algorithm(): SignatureAlgorithm {
+    return this.current.algorithm;
+  }
   get caNotAfter(): Date {
-    return this.caCert.notAfter;
+    return this.current.cert.notAfter;
   }
   get caFingerprint(): string {
-    return hashSpki(new Uint8Array(this.caCert.publicKey.rawData));
+    return hashSpki(new Uint8Array(this.current.cert.publicKey.rawData));
+  }
+  /** The current CA, and during a rotation the CA it replaces. */
+  get summary(): { current: CaSummary; legacy: CaSummary | null } {
+    return {
+      current: summarize(this.current),
+      legacy: this.retiring ? summarize(this.retiring) : null,
+    };
+  }
+  /** Fingerprint of the CA being retired by a rotation in progress; null outside a rotation. */
+  get legacyFingerprint(): string | null {
+    return this.retiring ? hashSpki(new Uint8Array(this.retiring.cert.publicKey.rawData)) : null;
+  }
+  /** The CA being retired by a rotation in progress, as PEM; null outside a rotation. */
+  get legacyPem(): string | null {
+    return this.retiring?.pem ?? null;
+  }
+  /**
+   * Every CA a client certificate may chain to: the current one, plus the retiring one during a rotation. A list, not one
+   * concatenated PEM: Node refuses every client certificate when one PEM string mixes ML-DSA and ECDSA CAs.
+   */
+  get trustedCas(): string[] {
+    return this.retiring ? [this.current.pem, this.retiring.pem] : [this.current.pem];
   }
 
-  /** Loads the CA from `dir`, creating it only when `create` is set and no CA files exist. Corrupt or partial material fails closed. */
-  static async load(dir: string, create: boolean): Promise<Pki> {
-    const keyFile = path.join(dir, 'ca.key');
-    const certFile = path.join(dir, 'ca.crt');
-    const [key, cert] = await Promise.all([
-      fs.readFile(keyFile, 'utf8').catch(() => null),
-      fs.readFile(certFile, 'utf8').catch(() => null),
-    ]);
+  /**
+   * Loads the CA from `dir`, creating one of `algorithm` only when `create` is set and no CA files exist. An interrupted
+   * rotation is completed first. Corrupt or partial material fails closed.
+   */
+  static async load(
+    dir: string,
+    create: boolean,
+    options: { algorithm?: SignatureAlgorithm } = {},
+  ): Promise<Pki> {
+    await completeStagedRotation(dir);
+    const files = caFiles(dir, 'ca');
+    const [key, cert] = await Promise.all([readOptional(files.key), readOptional(files.cert)]);
     if (key === null && cert === null) {
       if (!create)
         throw new Error(
           `control has existing state but its CA is missing from ${dir}; restore pki/ from a backup`,
         );
-      return Pki.create(dir);
+      const generated = await generateCa(options.algorithm ?? DEFAULT_SIGNATURE_ALGORITHM);
+      await writeFileDurable(files.key, generated.key, 0o600);
+      await writeFileDurable(files.cert, generated.cert, 0o644);
+      return Pki.load(dir, false);
     }
     if (key === null || cert === null) throw new Error(`incomplete CA material in ${dir}`);
-    try {
-      const caCert = new x509.X509Certificate(cert);
-      const keys = await importPrivateKey(key);
-      const same =
-        hashSpki(new Uint8Array(caCert.publicKey.rawData)) ===
-        hashSpki(Buffer.from(await crypto.webcrypto.subtle.exportKey('spki', keys.publicKey)));
-      if (!same) throw new Error('CA key does not match the CA certificate');
-      return new Pki(cert, caCert, keys.privateKey);
-    } catch (e) {
-      throw new Error(
-        `corrupt CA material in ${dir}: ${e instanceof Error ? e.message : String(e)}`,
-        { cause: e },
-      );
+    const current = await loadCaMaterial(dir, 'ca', key, cert);
+    const legacyFiles = caFiles(dir, 'legacy-ca');
+    const [legacyKey, legacyCert] = await Promise.all([
+      readOptional(legacyFiles.key),
+      readOptional(legacyFiles.cert),
+    ]);
+    if (legacyKey === null && legacyCert !== null) {
+      // Finishing a rotation removes the key first: a certificate alone is what an interrupted finish leaves.
+      await fs.rm(legacyFiles.cert, { force: true });
+      return new Pki(dir, current, null);
     }
+    if (legacyKey !== null && legacyCert === null)
+      throw new Error(`incomplete legacy CA material in ${dir}`);
+    const retiring =
+      legacyKey !== null && legacyCert !== null
+        ? await loadCaMaterial(dir, 'legacy-ca', legacyKey, legacyCert)
+        : null;
+    return new Pki(dir, current, retiring);
   }
 
-  private static async create(dir: string): Promise<Pki> {
-    const keys = (await crypto.webcrypto.subtle.generateKey(KEY_ALG, true, [
-      'sign',
-      'verify',
-    ])) as CryptoKeyPair;
-    const now = Date.now();
-    const cert = await x509.X509CertificateGenerator.createSelfSigned({
-      serialNumber: serial(),
-      name: 'CN=Tug CA',
-      notBefore: new Date(now - BACKDATE_MS),
-      notAfter: new Date(now + CA_LIFETIME_MS),
-      signingAlgorithm: SIGNING,
-      keys,
-      extensions: [
-        new x509.BasicConstraintsExtension(true, 0, true),
-        new x509.KeyUsagesExtension(
-          x509.KeyUsageFlags.keyCertSign | x509.KeyUsageFlags.cRLSign,
-          true,
-        ),
-        await x509.SubjectKeyIdentifierExtension.create(keys.publicKey),
-      ],
-    });
-    const pkcs8 = Buffer.from(await crypto.webcrypto.subtle.exportKey('pkcs8', keys.privateKey));
-    await writeFileDurable(path.join(dir, 'ca.key'), toPem(pkcs8, 'PRIVATE KEY'), 0o600);
-    await writeFileDurable(path.join(dir, 'ca.crt'), cert.toString('pem'), 0o644);
-    return Pki.load(dir, false);
+  /**
+   * Starts a CA rotation: a new CA of `algorithm` signs from now on, and the current one becomes the legacy CA, still
+   * trusted and still signing for the principals that hold its certificates until {@link finishRotation}.
+   */
+  async rotate(algorithm: SignatureAlgorithm = DEFAULT_SIGNATURE_ALGORITHM): Promise<void> {
+    if (this.retiring) throw new Error('a CA rotation is already in progress; finish it first');
+    const generated = await generateCa(algorithm);
+    const next = caFiles(this.dir, 'ca-next');
+    await writeFileDurable(next.key, generated.key, 0o600);
+    await writeFileDurable(next.cert, generated.cert, 0o644);
+    const loaded = await Pki.load(this.dir, false);
+    this.current = loaded.current;
+    this.retiring = loaded.retiring;
+  }
+
+  /** Ends a rotation: the legacy CA's files are deleted and nothing chained to it is trusted any more. */
+  async finishRotation(): Promise<void> {
+    if (!this.retiring) throw new Error('no CA rotation is in progress');
+    const legacy = caFiles(this.dir, 'legacy-ca');
+    await fs.rm(legacy.key, { force: true });
+    await fs.rm(legacy.cert, { force: true });
+    await syncDir(this.dir);
+    this.retiring = null;
+  }
+
+  private ca(issuer: CaRole): CaMaterial {
+    if (issuer === 'current') return this.current;
+    if (!this.retiring) throw new Error('no CA rotation is in progress');
+    return this.retiring;
+  }
+
+  /** Which of this control's CAs signed `certPem`, or null when neither did. */
+  issuerOf(certPem: string | Buffer): CaRole | null {
+    const cert = new crypto.X509Certificate(certPem);
+    if (cert.verify(new crypto.X509Certificate(this.current.pem).publicKey)) return 'current';
+    if (this.retiring && cert.verify(new crypto.X509Certificate(this.retiring.pem).publicKey))
+      return 'legacy';
+    return null;
   }
 
   /** Signs a leaf with an assigned profile. Requester-supplied subjects, SANs, validity and extensions are never used. */
@@ -320,9 +548,11 @@ export class Pki {
     uri?: string;
     names?: SubjectNames;
     lifetimeMs: number;
+    issuer?: CaRole;
   }): Promise<{ cert: string; notAfter: Date }> {
+    const ca = this.ca(options.issuer ?? 'current');
     const now = Date.now();
-    const notAfter = new Date(Math.min(now + options.lifetimeMs, this.caCert.notAfter.getTime()));
+    const notAfter = new Date(Math.min(now + options.lifetimeMs, ca.cert.notAfter.getTime()));
     const san: x509.JsonGeneralName[] = [];
     if (options.uri) san.push({ type: 'url', value: options.uri });
     for (const dns of options.names?.dns ?? []) san.push({ type: 'dns', value: dns });
@@ -330,12 +560,12 @@ export class Pki {
     const cert = await x509.X509CertificateGenerator.create({
       serialNumber: serial(),
       subject: options.kind === 'server' ? 'CN=tug-control' : 'CN=tug-client',
-      issuer: this.caCert.subject,
+      issuer: ca.cert.subject,
       notBefore: new Date(now - BACKDATE_MS),
       notAfter,
-      signingAlgorithm: SIGNING,
+      signingAlgorithm: PROFILES[ca.algorithm].signing,
       publicKey: options.publicKey,
-      signingKey: this.caKey,
+      signingKey: ca.key,
       extensions: [
         new x509.BasicConstraintsExtension(false, undefined, true),
         new x509.KeyUsagesExtension(x509.KeyUsageFlags.digitalSignature, true),
@@ -348,22 +578,36 @@ export class Pki {
           true,
         ),
         new x509.SubjectAlternativeNameExtension(san, false),
-        await x509.AuthorityKeyIdentifierExtension.create(this.caCert, false),
+        await x509.AuthorityKeyIdentifierExtension.create(ca.cert, false),
       ],
     });
     return { cert: cert.toString('pem'), notAfter };
   }
 
-  /** Verifies a CSR and signs a client certificate naming `uri` for its key. */
-  async signClientCsr(csrPem: unknown, uri: string, lifetimeMs: number) {
-    const { keyHash, publicKey } = await verifyCsr(csrPem);
-    const { cert, notAfter } = await this.signLeaf({ publicKey, kind: 'client', uri, lifetimeMs });
+  /**
+   * Verifies a CSR and signs a client certificate naming `uri` for its key. The key must use the algorithm of the
+   * signing CA: the current one, or the legacy one for a principal that renews before it rekeys.
+   */
+  async signClientCsr(
+    csrPem: unknown,
+    uri: string,
+    lifetimeMs: number,
+    issuer: CaRole = 'current',
+  ) {
+    const { keyHash, publicKey } = await verifyCsr(csrPem, this.ca(issuer).algorithm);
+    const { cert, notAfter } = await this.signLeaf({
+      publicKey,
+      kind: 'client',
+      uri,
+      lifetimeMs,
+      issuer,
+    });
     return { cert, keyHash, notAfter };
   }
 
   /** A client keypair and certificate for `uri`, for credentials issued on control (operators, enrollment keys, root). */
   async issueClient(uri: string, lifetimeMs: number, url: string) {
-    const keys = await generateKeyPair();
+    const keys = await generateKeyPair(this.current.algorithm);
     const { cert, notAfter } = await this.signLeaf({
       publicKey: keys.publicKey,
       kind: 'client',
@@ -374,20 +618,28 @@ export class Pki {
     return { credential, keyHash: certKeyHash(cert), notAfter };
   }
 
-  /** The server certificate and key for the given names. */
+  /** The generated name of the current CA, which clients pinning it verify the server by. */
   get controlName(): string {
     return controlNameFromCa(this.caPem);
   }
 
-  /** The server certificate always carries the generated control name, plus the given addresses. */
-  async issueServer(addresses: SubjectNames) {
-    const names: SubjectNames = { dns: [this.controlName, ...addresses.dns], ip: addresses.ip };
-    const keys = await generateKeyPair();
+  /**
+   * The server certificate always carries the generated control name of its issuing CA, plus the given addresses.
+   * During a rotation control holds one for each CA and serves the one whose name the client asks for.
+   */
+  async issueServer(addresses: SubjectNames, issuer: CaRole = 'current') {
+    const ca = this.ca(issuer);
+    const names: SubjectNames = {
+      dns: [controlNameFromCa(ca.pem), ...addresses.dns],
+      ip: addresses.ip,
+    };
+    const keys = await generateKeyPair(ca.algorithm);
     const { cert, notAfter } = await this.signLeaf({
       publicKey: keys.publicKey,
       kind: 'server',
       names,
       lifetimeMs: SERVER_LIFETIME_MS,
+      issuer,
     });
     return { cert, key: keys.privateKeyPem, notAfter };
   }
@@ -429,6 +681,9 @@ export function controlNameFromCa(caPem: string): string {
  */
 export const HYBRID_KEY_EXCHANGE = 'X25519MLKEM768';
 
+/** The port an `https:` URL names, or 443, as undici and the transport dial it: a URL that names 443 has an empty `port`. */
+export const tlsPort = (url: URL): number => Number(url.port) || 443;
+
 /** Whether the running runtime's TLS stack can negotiate {@link HYBRID_KEY_EXCHANGE}. */
 export function supportsHybridKeyExchange(): boolean {
   try {
@@ -467,7 +722,7 @@ export function probeKeyExchange(
     const socket = tls.connect({
       ...clientTlsOptions(credential),
       host: url.hostname.replace(/^\[|\]$/g, ''),
-      port: Number(url.port) || 8443,
+      port: tlsPort(url),
     });
     socket.setTimeout(timeoutMs, () =>
       socket.destroy(new Error(`no TLS answer from ${url.origin}`)),
@@ -551,7 +806,7 @@ export function probeServerCertificate(
     const url = new URL(credential.url);
     const socket = tls.connect({
       host: url.hostname,
-      port: Number(url.port) || 8443,
+      port: tlsPort(url),
       servername: controlNameFromCa(credential.ca),
       ca: credential.ca,
       cert: credential.cert,

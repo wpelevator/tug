@@ -123,7 +123,7 @@ test('doctor prints a missing local Docker daemon as skipped and does not count 
   }
 });
 
-test('the key_exchange check fails a classical group and names the side that lacks ML-KEM', () => {
+test('the key_exchange check passes any ML-KEM group, fails a classical one and names the side that lacks ML-KEM', () => {
   const versions = { node: '24.19.0', openssl: '3.5.4' };
   assert.deepEqual(
     keyExchangeCheck({ negotiated: 'X25519MLKEM768', supported: true, versions }),
@@ -134,6 +134,11 @@ test('the key_exchange check fails a classical group and names the side that lac
     },
     'a hybrid connection to control passes with the group and runtime as its detail',
   );
+  assert.equal(
+    keyExchangeCheck({ negotiated: 'SecP384r1MLKEM1024', supported: true, versions }).ok,
+    true,
+    'any group with ML-KEM in it is post-quantum, not only the default X25519MLKEM768',
+  );
   const controlSide = keyExchangeCheck({ negotiated: 'X25519', supported: true, versions });
   assert.equal(
     controlSide.ok,
@@ -142,7 +147,7 @@ test('the key_exchange check fails a classical group and names the side that lac
   );
   assert.match(
     controlSide.error ?? '',
-    /^control negotiated X25519, classical .*control's runtime does not: upgrade control with tug upgrade$/,
+    /^control negotiated X25519, classical .*control's runtime does not, or something between them terminates TLS: upgrade control with tug control upgrade$/,
     'when this machine offers the hybrid group, the error blames control and names the fix',
   );
   const localSide = keyExchangeCheck({
@@ -156,16 +161,22 @@ test('the key_exchange check fails a classical group and names the side that lac
     'when this machine lacks ML-KEM, the error names its runtime and the fix',
   );
   assert.deepEqual(
-    keyExchangeCheck({ negotiated: null, supported: true, versions }),
+    keyExchangeCheck({ negotiated: undefined, supported: true, versions }),
     {
       name: 'key_exchange',
       ok: true,
-      output: 'X25519MLKEM768 offered (Node 24.19.0, OpenSSL 3.5.4)',
+      skipped:
+        'not verified: control unreachable; this machine offers X25519MLKEM768 (Node 24.19.0, OpenSSL 3.5.4)',
     },
-    'without a connection to control the check falls back to what this runtime offers',
+    'an unreachable control is reported as not verified, never as a pass',
+  );
+  assert.match(
+    keyExchangeCheck({ negotiated: null, supported: true, versions }).output ?? '',
+    /^X25519MLKEM768 offered \(Node 24\.19\.0, OpenSSL 3\.5\.4\); the runtime did not report/,
+    'a connection whose group the runtime does not report falls back to what this runtime offers',
   );
   assert.equal(
-    keyExchangeCheck({ negotiated: null, supported: false, versions }).ok,
+    keyExchangeCheck({ negotiated: undefined, supported: false, versions }).ok,
     false,
     'a runtime without ML-KEM fails even when control cannot be reached',
   );
