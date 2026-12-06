@@ -21,7 +21,7 @@ tug node add root@203.0.113.5 --name app1
 tug deploy
 ```
 
-You need Node.js 22.18 or newer on your computer and root SSH access to a Linux server. tug can install Docker on Debian, Ubuntu, Fedora and RHEL-compatible servers. [Deploy your first service](docs/getting-started.md) walks through each step.
+You need Node.js 24.19 or newer on your computer and root SSH access to a Linux server. tug can install Docker on Debian, Ubuntu, Fedora and RHEL-compatible servers. [Deploy your first service](docs/getting-started.md) walks through each step.
 
 ## Who it is for
 

@@ -420,6 +420,68 @@ export function controlNameFromCa(caPem: string): string {
 }
 
 /**
+ * The hybrid post-quantum key exchange group: X25519 and ML-KEM-768 combined, so a recorded session stays secret unless
+ * both are broken. Recorded traffic to control carries secrets, credentials and images, which makes key exchange the
+ * part of the mTLS port exposed to harvest-now-decrypt-later. tug sets no `ecdhCurve`: OpenSSL 3.5 offers and prefers
+ * this group by default on both sides, and `engines.node` requires Node 24.19, which bundles OpenSSL 3.5 and reports the
+ * negotiated group. A runtime with an older OpenSSL (a Node build linked to a distribution's OpenSSL 3.0, say) silently
+ * falls back to classical X25519 or P-256, which is what `tug doctor` reports.
+ */
+export const HYBRID_KEY_EXCHANGE = 'X25519MLKEM768';
+
+/** Whether the running runtime's TLS stack can negotiate {@link HYBRID_KEY_EXCHANGE}. */
+export function supportsHybridKeyExchange(): boolean {
+  try {
+    tls.createSecureContext({ ecdhCurve: HYBRID_KEY_EXCHANGE });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The Node.js and OpenSSL versions of the running TLS stack, for messages about key exchange. */
+export const tlsRuntimeVersions = (): { node: string; openssl: string } => ({
+  node: process.versions.node,
+  openssl: process.versions.openssl,
+});
+
+/**
+ * The key exchange group a client connection negotiated, such as `X25519MLKEM768` or `X25519`. Null when the runtime does
+ * not say: Node reports hybrid groups from 24.19, and a server-side socket reports nothing.
+ */
+export function negotiatedGroup(socket: tls.TLSSocket): string | null {
+  return (socket.getEphemeralKeyInfo() as { name?: string } | null)?.name ?? null;
+}
+
+/**
+ * Opens one fully verified mTLS connection to control and returns the key exchange group it negotiated. `connectUrl`
+ * changes only where the TCP connection goes, as in {@link clientTlsOptions}.
+ */
+export function probeKeyExchange(
+  credential: Credential,
+  connectUrl?: string,
+  timeoutMs = 10_000,
+): Promise<string | null> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(connectUrl ?? credential.url);
+    const socket = tls.connect({
+      ...clientTlsOptions(credential),
+      host: url.hostname.replace(/^\[|\]$/g, ''),
+      port: Number(url.port) || 8443,
+    });
+    socket.setTimeout(timeoutMs, () =>
+      socket.destroy(new Error(`no TLS answer from ${url.origin}`)),
+    );
+    socket.on('secureConnect', () => {
+      const group = negotiatedGroup(socket);
+      socket.end();
+      resolve(group);
+    });
+    socket.on('error', reject);
+  });
+}
+
+/**
  * TLS client options pinned to the credential's CA. The server is verified by its generated control name, never by the
  * address the connection goes to, so an address override (a tunnel, a private IP, a moved host) keeps full verification.
  */

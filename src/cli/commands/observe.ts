@@ -3,7 +3,15 @@ import type { DoctorReport, EventRow } from '../observe-format.ts';
 import { selectNode } from './selection.ts';
 import type { Command } from 'commander';
 import { errMessage } from '../../errors.ts';
-import { caTrustCode, describeCaMismatch, probeServerCertificate } from '../../pki.ts';
+import {
+  HYBRID_KEY_EXCHANGE,
+  caTrustCode,
+  describeCaMismatch,
+  probeKeyExchange,
+  probeServerCertificate,
+  supportsHybridKeyExchange,
+  tlsRuntimeVersions,
+} from '../../pki.ts';
 import { formatStatus } from '../status.ts';
 import type { StatusResponse } from '../status.ts';
 import { loadCfg, print, request, runCapture, waitForCommand } from './context.ts';
@@ -13,6 +21,44 @@ import type { CliRuntime } from '../runtime.ts';
 
 /** Why `tug doctor` does not fail on a machine with no Docker daemon. */
 export const LOCAL_DOCKER_SKIP = 'needed only for --build-local';
+
+/**
+ * The `key_exchange` check of `tug doctor`. With `negotiated`, the group a connection to control used, it reports what
+ * actually happened, so a classical group fails whichever side lacks ML-KEM. Without it (control unreachable, or a runtime
+ * that does not report groups) it falls back to whether this runtime offers the hybrid group. It tests the running
+ * process, since `node` on PATH can be a different runtime.
+ */
+export function keyExchangeCheck(options: {
+  negotiated?: string | null;
+  supported: boolean;
+  versions: { node?: string; openssl?: string };
+}): { name: string; ok: boolean; output?: string; error?: string } {
+  const { negotiated, supported, versions } = options;
+  const runtime = `Node ${versions.node ?? 'unknown'}, OpenSSL ${versions.openssl ?? 'unknown'}`;
+  const recordable =
+    'classical key exchange that a future quantum computer can decrypt from a recording';
+  if (negotiated === HYBRID_KEY_EXCHANGE)
+    return {
+      name: 'key_exchange',
+      ok: true,
+      output: `${HYBRID_KEY_EXCHANGE} with control (${runtime})`,
+    };
+  if (negotiated)
+    return {
+      name: 'key_exchange',
+      ok: false,
+      error: supported
+        ? `control negotiated ${negotiated}, ${recordable}; this machine offers ${HYBRID_KEY_EXCHANGE}, so control's runtime does not: upgrade control with tug upgrade`
+        : `control negotiated ${negotiated}, ${recordable}; ${runtime} cannot offer ${HYBRID_KEY_EXCHANGE}: run tug on Node 24.19+`,
+    };
+  return supported
+    ? { name: 'key_exchange', ok: true, output: `${HYBRID_KEY_EXCHANGE} offered (${runtime})` }
+    : {
+        name: 'key_exchange',
+        ok: false,
+        error: `${runtime} cannot offer ${HYBRID_KEY_EXCHANGE}, so connections to control use ${recordable}; run tug on Node 24.19+`,
+      };
+}
 
 export function registerObserve(rt: CliRuntime, program: Command): void {
   program
@@ -76,6 +122,17 @@ export function registerObserve(rt: CliRuntime, program: Command): void {
             else local.push({ name, ok: false, error: errMessage(e) });
           }
         }
+        // A failed probe is reported by the control checks below; the key exchange check then falls back to capability.
+        const negotiated = cfg.credential
+          ? await probeKeyExchange(cfg.credential, cfg.controlUrl).catch(() => null)
+          : null;
+        local.push(
+          keyExchangeCheck({
+            negotiated,
+            supported: supportsHybridKeyExchange(),
+            versions: tlsRuntimeVersions(),
+          }),
+        );
         let controlDiagnostics:
           { ok: boolean; checks?: { name: string; warnings?: string[] }[] } | undefined;
         try {

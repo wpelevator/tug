@@ -6,6 +6,7 @@ These pages record why tug is built the way it is and what is planned. They are 
 | --- | --- | --- |
 | [Roadmap](roadmap.md) | Living | Goals, principles, topology and milestones |
 | [Security audit](security-audit.md) | Record | The 10 November 2026 audit, its fixes and trust boundaries |
+| [Post-quantum signatures](post-quantum-signatures.md) | Evaluated | Replacements for the ECDSA P-256 certificates, measured on tug's TLS settings, and a migration plan |
 | [Real-host evaluation](real-host-evaluation.md) | Record | An operator trial on real hosts and the friction it found |
 | [Ingress design](ingress-design.md) | Partly built | How the managed ingress compares with peers, and the planned per-route options |
 | [Observability](observability.md) | Mostly proposed | What exists today and the planned metrics, logs and alerts |

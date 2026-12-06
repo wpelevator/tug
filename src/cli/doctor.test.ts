@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { startMtlsControl } from '../../tests/helpers.ts';
 import { execCli } from '../../tests/cli-inprocess.ts';
+import { keyExchangeCheck } from './commands/observe.ts';
 
 test('doctor waits for the node diagnostic instead of returning the queued command id', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tug-doctor-'));
@@ -89,7 +90,7 @@ test('doctor prints a missing local Docker daemon as skipped and does not count 
     const human = await run([]);
     assert.match(
       human.stdout,
-      /^ {2}skip {2}docker {2}needed only for --build-local$/m,
+      /^ {2}skip {2}docker +needed only for --build-local$/m,
       'a missing local Docker daemon should print as skipped with its reason',
     );
     const thisMachine = human.stdout.split('\nControl')[0];
@@ -105,8 +106,67 @@ test('doctor prints a missing local Docker daemon as skipped and does not count 
       true,
       'no local check fails when only Docker is missing',
     );
+    const keyExchange = json.local.find((c: { name: string }) => c.name === 'key_exchange');
+    assert.equal(
+      keyExchange?.ok,
+      true,
+      'doctor reports hybrid key exchange on a supported runtime',
+    );
+    assert.match(
+      keyExchange?.output ?? '',
+      /^X25519MLKEM768 with control \(Node \S+, OpenSSL \S+\)$/,
+      'the key_exchange check reports the group negotiated with control and the runtime',
+    );
   } finally {
     await control.close();
     await fs.rm(dir, { recursive: true, force: true });
   }
+});
+
+test('the key_exchange check fails a classical group and names the side that lacks ML-KEM', () => {
+  const versions = { node: '24.19.0', openssl: '3.5.4' };
+  assert.deepEqual(
+    keyExchangeCheck({ negotiated: 'X25519MLKEM768', supported: true, versions }),
+    {
+      name: 'key_exchange',
+      ok: true,
+      output: 'X25519MLKEM768 with control (Node 24.19.0, OpenSSL 3.5.4)',
+    },
+    'a hybrid connection to control passes with the group and runtime as its detail',
+  );
+  const controlSide = keyExchangeCheck({ negotiated: 'X25519', supported: true, versions });
+  assert.equal(
+    controlSide.ok,
+    false,
+    'a classical group negotiated with control is a doctor failure',
+  );
+  assert.match(
+    controlSide.error ?? '',
+    /^control negotiated X25519, classical .*control's runtime does not: upgrade control with tug upgrade$/,
+    'when this machine offers the hybrid group, the error blames control and names the fix',
+  );
+  const localSide = keyExchangeCheck({
+    negotiated: 'X25519',
+    supported: false,
+    versions: { node: '24.19.0', openssl: '3.0.13' },
+  });
+  assert.match(
+    localSide.error ?? '',
+    /Node 24\.19\.0, OpenSSL 3\.0\.13 cannot offer X25519MLKEM768: run tug on Node 24\.19\+$/,
+    'when this machine lacks ML-KEM, the error names its runtime and the fix',
+  );
+  assert.deepEqual(
+    keyExchangeCheck({ negotiated: null, supported: true, versions }),
+    {
+      name: 'key_exchange',
+      ok: true,
+      output: 'X25519MLKEM768 offered (Node 24.19.0, OpenSSL 3.5.4)',
+    },
+    'without a connection to control the check falls back to what this runtime offers',
+  );
+  assert.equal(
+    keyExchangeCheck({ negotiated: null, supported: false, versions }).ok,
+    false,
+    'a runtime without ML-KEM fails even when control cannot be reached',
+  );
 });

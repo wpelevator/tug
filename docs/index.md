@@ -26,6 +26,7 @@ Find the page for what you want to do. New here: [Deploy your first service](get
 - [Compose extensions](compose.md), every `x-tug` key
 - [Configuration](configuration.md), `tug.yml` keys and environment variables
 - [Access control](access-control.md), roles and what each endpoint needs
+- [Cryptography](cryptography.md), what tug encrypts and signs and its post-quantum status
 - [Terminology](terminology.md), the words tug uses
 
 ## Understand how it works

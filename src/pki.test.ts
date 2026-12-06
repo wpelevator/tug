@@ -11,6 +11,7 @@ import type { AddressInfo } from 'node:net';
 import {
   Pki,
   BACKDATE_MS,
+  HYBRID_KEY_EXCHANGE,
   certKeyHash,
   clientTlsOptions,
   controlNameFromCa,
@@ -21,7 +22,9 @@ import {
   identityUri,
   parseIdentityUri,
   peerIdentity,
+  probeKeyExchange,
   serverNames,
+  supportsHybridKeyExchange,
   validateInstalledCertificate,
   verifyCsr,
   writeFileDurable,
@@ -274,6 +277,49 @@ test('mTLS: session resumption is refused so every connection presents its certi
   } finally {
     srv.close();
   }
+});
+
+test('mTLS: control and its clients negotiate hybrid post-quantum key exchange by default', async () => {
+  assert.equal(
+    supportsHybridKeyExchange(),
+    true,
+    `every runtime engines.node allows must offer ${HYBRID_KEY_EXCHANGE} (OpenSSL ${process.versions.openssl})`,
+  );
+  const pki = await Pki.load(await tmp(), true);
+  const server = await pki.issueServer(serverNames('https://localhost:8443'));
+  const { credential } = await pki.issueClient(
+    identityUri('operator', 'o1'),
+    86_400_000,
+    'https://localhost:8443',
+  );
+  const negotiate = async (serverCurve?: string) => {
+    const srv = tls.createServer(
+      {
+        ...serverTlsOptions({ cert: server.cert, key: server.key, ca: pki.caPem }),
+        ...(serverCurve && { ecdhCurve: serverCurve }),
+      },
+      (socket) => socket.end(),
+    );
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      return await probeKeyExchange(
+        credential,
+        `https://127.0.0.1:${(srv.address() as AddressInfo).port}`,
+      );
+    } finally {
+      srv.close();
+    }
+  };
+  assert.equal(
+    await negotiate(),
+    HYBRID_KEY_EXCHANGE,
+    'serverTlsOptions and clientTlsOptions must negotiate the hybrid group without any group setting',
+  );
+  assert.equal(
+    await negotiate('X25519'),
+    'X25519',
+    'the probe must report a classical group when control offers only that, so doctor can fail it',
+  );
 });
 
 test('mTLS: clients verify the generated control name, so the address in a credential never matters', async () => {
