@@ -1,5 +1,11 @@
 # @wpelevator/tug
 
+## 5.0.1
+
+### Patch Changes
+
+- f71cc97: Update dependencies to clear Dependabot advisories: `tar` 8 (image archive scanning now uses its `entries()` reader), `ws`, `cross-spawn` and `minimatch`.
+
 ## 5.0.0
 
 ### Major Changes
