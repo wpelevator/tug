@@ -1,0 +1,1358 @@
+{
+  "timestamp": "2026-12-17T21:22:56.596Z",
+  "duration": 10,
+  "rounds": 3,
+  "concurrencyLevels": [1, 32, 128],
+  "cases": {
+    "direct": {
+      "stack": "direct",
+      "target": "nginx",
+      "services": ["nginx", "php"],
+      "workload": "php"
+    },
+    "frankenphp": {
+      "stack": "frankenphp",
+      "target": "frankenphp",
+      "services": ["frankenphp"],
+      "workload": "php"
+    },
+    "frankenphp-worker": {
+      "stack": "frankenphp",
+      "target": "frankenphp-worker",
+      "services": ["frankenphp-worker"],
+      "workload": "php"
+    },
+    "boot-fpm": {
+      "stack": "boot",
+      "target": "nginx",
+      "services": ["nginx", "php"],
+      "workload": "boot"
+    },
+    "boot-frankenphp": {
+      "stack": "boot",
+      "target": "frankenphp",
+      "services": ["frankenphp"],
+      "workload": "boot"
+    },
+    "boot-frankenphp-worker": {
+      "stack": "boot",
+      "target": "frankenphp-worker",
+      "services": ["frankenphp-worker"],
+      "workload": "boot"
+    }
+  },
+  "assetStorage": "shared native Docker volume, mounted read-only in application containers",
+  "docker": {
+    "ServerVersion": "29.10.1",
+    "OperatingSystem": "Docker Desktop",
+    "Architecture": "aarch64",
+    "NCPU": 6,
+    "MemTotal": 8319963136,
+    "ContainersRunning": 8,
+    "KernelVersion": "7.0.14-linuxkit"
+  },
+  "runs": [
+    {
+      "name": "direct",
+      "concurrency": 1,
+      "round": 1,
+      "requests": 26665,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.05688,
+      "requestsPerSecond": 2666.4848330342697,
+      "meanMs": 0.35877852458278686,
+      "p50Ms": 0.31691700000010314,
+      "p95Ms": 0.5631659999999101,
+      "p99Ms": 0.8572079999999005,
+      "clientCpuPercent": 36.79681069974074,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 3.513934,
+          "sampledMemoryMiB": 11.296875
+        },
+        "php": {
+          "cpuSeconds": 3.01201,
+          "sampledMemoryMiB": 21.11328125
+        }
+      },
+      "cpuUsecPerRequest": 244.73819613725857
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 1,
+      "round": 1,
+      "requests": 31856,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.295838,
+      "requestsPerSecond": 3185.5057606346786,
+      "meanMs": 0.2989015389251557,
+      "p50Ms": 0.27129100000092876,
+      "p95Ms": 0.4641670000000886,
+      "p99Ms": 0.627458000000388,
+      "clientCpuPercent": 41.0670950792726,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 7.446498,
+          "sampledMemoryMiB": 37.93359375
+        }
+      },
+      "cpuUsecPerRequest": 233.75495981918633
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 1,
+      "round": 1,
+      "requests": 36937,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.102463,
+      "requestsPerSecond": 3693.6621536294756,
+      "meanMs": 0.2568064512819055,
+      "p50Ms": 0.2356659999995827,
+      "p95Ms": 0.38533299999926385,
+      "p99Ms": 0.5298339999999371,
+      "clientCpuPercent": 44.323075852467895,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 7.01098,
+          "sampledMemoryMiB": 45.33984375
+        }
+      },
+      "cpuUsecPerRequest": 189.80913447220945
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 1,
+      "round": 1,
+      "requests": 3933,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10001.967129,
+      "requestsPerSecond": 393.2226480325598,
+      "meanMs": 2.5104966356470917,
+      "p50Ms": 2.4834169999999176,
+      "p95Ms": 2.88025000000016,
+      "p99Ms": 3.188833999999929,
+      "clientCpuPercent": 11.060734210897245,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 0.834083,
+          "sampledMemoryMiB": 8.03515625
+        },
+        "php": {
+          "cpuSeconds": 8.393909,
+          "sampledMemoryMiB": 63.0625
+        }
+      },
+      "cpuUsecPerRequest": 2346.2984998728707
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 1,
+      "round": 1,
+      "requests": 3542,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10001.590338,
+      "requestsPerSecond": 354.14367918495327,
+      "meanMs": 2.787877984189724,
+      "p50Ms": 2.67712500000016,
+      "p95Ms": 3.365332999999737,
+      "p99Ms": 4.976333000000523,
+      "clientCpuPercent": 11.391998287222789,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 9.629808,
+          "sampledMemoryMiB": 44.78515625
+        }
+      },
+      "cpuUsecPerRequest": 2718.748729531338
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 1,
+      "round": 1,
+      "requests": 34585,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.115837,
+      "requestsPerSecond": 3458.4599382376136,
+      "meanMs": 0.2742650174642191,
+      "p50Ms": 0.24700000000029831,
+      "p95Ms": 0.4214169999995647,
+      "p99Ms": 0.6048749999999927,
+      "clientCpuPercent": 44.15850848108531,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 7.191652,
+          "sampledMemoryMiB": 83.921875
+        }
+      },
+      "cpuUsecPerRequest": 207.94136186207894
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 1,
+      "round": 2,
+      "requests": 34892,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.17063,
+      "requestsPerSecond": 3489.1404647962486,
+      "meanMs": 0.27194635564025627,
+      "p50Ms": 0.24520800000004783,
+      "p95Ms": 0.40612499999997453,
+      "p99Ms": 0.5909580000000005,
+      "clientCpuPercent": 43.812882420787254,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 7.169295,
+          "sampledMemoryMiB": 86.84375
+        }
+      },
+      "cpuUsecPerRequest": 205.47102487676258
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 1,
+      "round": 2,
+      "requests": 3711,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.051005,
+      "requestsPerSecond": 371.0981072141042,
+      "meanMs": 2.663637848827803,
+      "p50Ms": 2.570500000000038,
+      "p95Ms": 3.1171250000006694,
+      "p99Ms": 3.498333000000457,
+      "clientCpuPercent": 10.125778353467508,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 9.662513,
+          "sampledMemoryMiB": 45.5078125
+        }
+      },
+      "cpuUsecPerRequest": 2603.7491242252763
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 1,
+      "round": 2,
+      "requests": 3733,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10002.339671000002,
+      "requestsPerSecond": 373.21268051145745,
+      "meanMs": 2.6409430530404436,
+      "p50Ms": 2.551499999999578,
+      "p95Ms": 3.3245829999998477,
+      "p99Ms": 4.324124999999981,
+      "clientCpuPercent": 12.177830788246181,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 0.886883,
+          "sampledMemoryMiB": 11.5859375
+        },
+        "php": {
+          "cpuSeconds": 8.133838,
+          "sampledMemoryMiB": 62.9765625
+        }
+      },
+      "cpuUsecPerRequest": 2416.4803107420307
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 1,
+      "round": 2,
+      "requests": 36355,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.459089,
+      "requestsPerSecond": 3635.3331058559766,
+      "meanMs": 0.2607109504057214,
+      "p50Ms": 0.2372910000003685,
+      "p95Ms": 0.397707999999966,
+      "p99Ms": 0.5364169999993464,
+      "clientCpuPercent": 45.07922046257571,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 7.092471,
+          "sampledMemoryMiB": 45.34375
+        }
+      },
+      "cpuUsecPerRequest": 195.0892862054738
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 1,
+      "round": 2,
+      "requests": 30515,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.025463,
+      "requestsPerSecond": 3051.4922299853347,
+      "meanMs": 0.3117841600196648,
+      "p50Ms": 0.2664999999997235,
+      "p95Ms": 0.48400000000037835,
+      "p99Ms": 0.861417000000074,
+      "clientCpuPercent": 41.326644769964425,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 7.433776,
+          "sampledMemoryMiB": 38.25390625
+        }
+      },
+      "cpuUsecPerRequest": 243.6105521874488
+    },
+    {
+      "name": "direct",
+      "concurrency": 1,
+      "round": 2,
+      "requests": 18411,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.07138,
+      "requestsPerSecond": 1841.0868583220054,
+      "meanMs": 0.5203868736081709,
+      "p50Ms": 0.32216699999980847,
+      "p95Ms": 1.3515840000000026,
+      "p99Ms": 3.4918330000000424,
+      "clientCpuPercent": 34.48582384018943,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 3.142819,
+          "sampledMemoryMiB": 8.1875
+        },
+        "php": {
+          "cpuSeconds": 2.649445,
+          "sampledMemoryMiB": 21.515625
+        }
+      },
+      "cpuUsecPerRequest": 314.608875128999
+    },
+    {
+      "name": "direct",
+      "concurrency": 1,
+      "round": 3,
+      "requests": 7644,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.195295000001,
+      "requestsPerSecond": 764.3850719417375,
+      "meanMs": 1.2611057845369011,
+      "p50Ms": 0.7954170000002705,
+      "p95Ms": 3.8212499999999636,
+      "p99Ms": 7.471333000000186,
+      "clientCpuPercent": 28.266127976653678,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 2.442288,
+          "sampledMemoryMiB": 11.74609375
+        },
+        "php": {
+          "cpuSeconds": 1.938703,
+          "sampledMemoryMiB": 17.96484375
+        }
+      },
+      "cpuUsecPerRequest": 573.1280743066458
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 1,
+      "round": 3,
+      "requests": 24044,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.198879,
+      "requestsPerSecond": 2404.35218248423,
+      "meanMs": 0.395927634877721,
+      "p50Ms": 0.2880409999997937,
+      "p95Ms": 0.8740000000000236,
+      "p99Ms": 1.976709000000028,
+      "clientCpuPercent": 41.29009882664354,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 6.855253,
+          "sampledMemoryMiB": 34.73046875
+        }
+      },
+      "cpuUsecPerRequest": 285.1128348028614
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 1,
+      "round": 3,
+      "requests": 36207,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.308963000001,
+      "requestsPerSecond": 3620.5881372227354,
+      "meanMs": 0.26186296884580135,
+      "p50Ms": 0.23708299999998417,
+      "p95Ms": 0.39400000000000546,
+      "p99Ms": 0.5645000000004075,
+      "clientCpuPercent": 44.6919891828946,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 7.115471,
+          "sampledMemoryMiB": 45.890625
+        }
+      },
+      "cpuUsecPerRequest": 196.521970889607
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 1,
+      "round": 3,
+      "requests": 4138,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10001.066504999999,
+      "requestsPerSecond": 413.7558727292955,
+      "meanMs": 2.3896619330594473,
+      "p50Ms": 2.299417000000176,
+      "p95Ms": 2.793374999999287,
+      "p99Ms": 3.244416000000001,
+      "clientCpuPercent": 9.88114617082031,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 0.742177,
+          "sampledMemoryMiB": 11.18359375
+        },
+        "php": {
+          "cpuSeconds": 8.563517,
+          "sampledMemoryMiB": 63.02734375
+        }
+      },
+      "cpuUsecPerRequest": 2248.838569357177
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 1,
+      "round": 3,
+      "requests": 3633,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10001.555462,
+      "requestsPerSecond": 363.2434988540785,
+      "meanMs": 2.719437187723655,
+      "p50Ms": 2.663084000001618,
+      "p95Ms": 3.181499999999687,
+      "p99Ms": 3.5695419999992737,
+      "clientCpuPercent": 10.606220242744877,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 9.610798,
+          "sampledMemoryMiB": 47.41015625
+        }
+      },
+      "cpuUsecPerRequest": 2645.4164602257088
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 1,
+      "round": 3,
+      "requests": 33241,
+      "errors": 0,
+      "connections": 1,
+      "elapsedMs": 10000.173463000001,
+      "requestsPerSecond": 3324.0423401643543,
+      "meanMs": 0.2855035550374474,
+      "p50Ms": 0.24695799999972223,
+      "p95Ms": 0.4619169999996302,
+      "p99Ms": 0.7613339999998061,
+      "clientCpuPercent": 43.807500101960976,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 7.103339,
+          "sampledMemoryMiB": 84.98828125
+        }
+      },
+      "cpuUsecPerRequest": 213.6920971089919
+    },
+    {
+      "name": "direct",
+      "concurrency": 32,
+      "round": 1,
+      "requests": 173857,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.976170999998,
+      "requestsPerSecond": 17384.003024038408,
+      "meanMs": 1.827891561162342,
+      "p50Ms": 1.5210420000003069,
+      "p95Ms": 3.245208000000275,
+      "p99Ms": 4.961457999999766,
+      "clientCpuPercent": 101.57547449674851,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 12.676338,
+          "sampledMemoryMiB": 13.08203125
+        },
+        "php": {
+          "cpuSeconds": 12.743439,
+          "sampledMemoryMiB": 18.40234375
+        }
+      },
+      "cpuUsecPerRequest": 146.21083419131816
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 32,
+      "round": 1,
+      "requests": 156938,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.66838,
+      "requestsPerSecond": 15692.751127900116,
+      "meanMs": 2.0269544437867513,
+      "p50Ms": 1.7878340000006574,
+      "p95Ms": 3.6204999999999927,
+      "p99Ms": 4.913375000000087,
+      "clientCpuPercent": 98.7790878033294,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 24.232948,
+          "sampledMemoryMiB": 40.01953125
+        }
+      },
+      "cpuUsecPerRequest": 154.4109648396182
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 32,
+      "round": 1,
+      "requests": 158961,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.703880000001,
+      "requestsPerSecond": 15894.981184064414,
+      "meanMs": 2.001080673051856,
+      "p50Ms": 1.7857500000000073,
+      "p95Ms": 3.4981660000003103,
+      "p99Ms": 4.59416699999997,
+      "clientCpuPercent": 100.40429274264243,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 20.827481,
+          "sampledMemoryMiB": 49.9765625
+        }
+      },
+      "cpuUsecPerRequest": 131.02258415586212
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 32,
+      "round": 1,
+      "requests": 21764,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10008.966504,
+      "requestsPerSecond": 2174.4502782881927,
+      "meanMs": 14.641791947390228,
+      "p50Ms": 13.289874999999938,
+      "p95Ms": 23.30304200000046,
+      "p99Ms": 33.309916999999984,
+      "clientCpuPercent": 30.45493257252687,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 2.377074,
+          "sampledMemoryMiB": 9.77734375
+        },
+        "php": {
+          "cpuSeconds": 45.82686,
+          "sampledMemoryMiB": 59.58984375
+        }
+      },
+      "cpuUsecPerRequest": 2214.8471788274214
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 32,
+      "round": 1,
+      "requests": 21585,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10011.536588,
+      "requestsPerSecond": 2156.012696979218,
+      "meanMs": 14.795428561315735,
+      "p50Ms": 13.925041999999848,
+      "p95Ms": 25.26949999999988,
+      "p99Ms": 34.04037500000004,
+      "clientCpuPercent": 27.811614885744845,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 50.57412,
+          "sampledMemoryMiB": 92.90234375
+        }
+      },
+      "cpuUsecPerRequest": 2343.0215427380126
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 32,
+      "round": 1,
+      "requests": 162746,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.704588,
+      "requestsPerSecond": 16273.453392002142,
+      "meanMs": 1.9546120937903242,
+      "p50Ms": 1.7506669999993392,
+      "p95Ms": 3.4369589999996606,
+      "p99Ms": 4.4481250000008,
+      "clientCpuPercent": 100.21955865016098,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 21.809467,
+          "sampledMemoryMiB": 93.79296875
+        }
+      },
+      "cpuUsecPerRequest": 134.0092352500215
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 32,
+      "round": 2,
+      "requests": 158276,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.756755,
+      "requestsPerSecond": 15826.402329090542,
+      "meanMs": 2.009978638504869,
+      "p50Ms": 1.7821669999998448,
+      "p95Ms": 3.502042000000074,
+      "p99Ms": 4.76233400000001,
+      "clientCpuPercent": 100.02549052099207,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 21.676198,
+          "sampledMemoryMiB": 93.65625
+        }
+      },
+      "cpuUsecPerRequest": 136.95189415956935
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 32,
+      "round": 2,
+      "requests": 18617,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10013.834129,
+      "requestsPerSecond": 1859.128058261449,
+      "meanMs": 17.150429583552587,
+      "p50Ms": 16.041165999999976,
+      "p95Ms": 30.21458299999904,
+      "p99Ms": 41.10358300000007,
+      "clientCpuPercent": 29.46653561451257,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 45.768538,
+          "sampledMemoryMiB": 89.484375
+        }
+      },
+      "cpuUsecPerRequest": 2458.427136488156
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 32,
+      "round": 2,
+      "requests": 23508,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10009.279922,
+      "requestsPerSecond": 2348.6204984966353,
+      "meanMs": 13.57634228832731,
+      "p50Ms": 12.574667000000318,
+      "p95Ms": 20.897625000000517,
+      "p99Ms": 29.24799999999999,
+      "clientCpuPercent": 30.495880061171096,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 2.556478,
+          "sampledMemoryMiB": 9.65234375
+        },
+        "php": {
+          "cpuSeconds": 50.216291,
+          "sampledMemoryMiB": 59.76953125
+        }
+      },
+      "cpuUsecPerRequest": 2244.885528330781
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 32,
+      "round": 2,
+      "requests": 161431,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.689296,
+      "requestsPerSecond": 16141.987339269497,
+      "meanMs": 1.9695882108516838,
+      "p50Ms": 1.7665839999999662,
+      "p95Ms": 3.4659999999994398,
+      "p99Ms": 4.575582999999824,
+      "clientCpuPercent": 100.59179624772136,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 21.004557,
+          "sampledMemoryMiB": 49.5390625
+        }
+      },
+      "cpuUsecPerRequest": 130.114767299961
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 32,
+      "round": 2,
+      "requests": 160497,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.657588,
+      "requestsPerSecond": 16048.644660385507,
+      "meanMs": 1.981205787204772,
+      "p50Ms": 1.7437079999999696,
+      "p95Ms": 3.520541000000776,
+      "p99Ms": 4.902458000000024,
+      "clientCpuPercent": 98.21578144807091,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 24.412408,
+          "sampledMemoryMiB": 43.32421875
+        }
+      },
+      "cpuUsecPerRequest": 152.10507361508314
+    },
+    {
+      "name": "direct",
+      "concurrency": 32,
+      "round": 2,
+      "requests": 170273,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10001.142463,
+      "requestsPerSecond": 17025.354916194636,
+      "meanMs": 1.8672256558526465,
+      "p50Ms": 1.5985829999999623,
+      "p95Ms": 3.3240420000001905,
+      "p99Ms": 4.696458000000348,
+      "clientCpuPercent": 102.11843334682834,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 12.629916,
+          "sampledMemoryMiB": 9.765625
+        },
+        "php": {
+          "cpuSeconds": 12.935625,
+          "sampledMemoryMiB": 18.25
+        }
+      },
+      "cpuUsecPerRequest": 150.14442101801225
+    },
+    {
+      "name": "direct",
+      "concurrency": 32,
+      "round": 3,
+      "requests": 164457,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.645963,
+      "requestsPerSecond": 16444.637737247333,
+      "meanMs": 1.9313906368716238,
+      "p50Ms": 1.582792000000154,
+      "p95Ms": 3.6539590000002136,
+      "p99Ms": 6.622749999999996,
+      "clientCpuPercent": 97.09648792613696,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 11.602689,
+          "sampledMemoryMiB": 12.83203125
+        },
+        "php": {
+          "cpuSeconds": 12.088204,
+          "sampledMemoryMiB": 21.26171875
+        }
+      },
+      "cpuUsecPerRequest": 144.05524240378944
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 32,
+      "round": 3,
+      "requests": 168565,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10001.309088,
+      "requestsPerSecond": 16854.29362464675,
+      "meanMs": 1.8871278085071002,
+      "p50Ms": 1.6703749999996944,
+      "p95Ms": 3.3524170000000026,
+      "p99Ms": 4.426292000000103,
+      "clientCpuPercent": 99.00225973298106,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 24.91571,
+          "sampledMemoryMiB": 43.30859375
+        }
+      },
+      "cpuUsecPerRequest": 147.81069617061667
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 32,
+      "round": 3,
+      "requests": 111796,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.816504,
+      "requestsPerSecond": 11178.687255714094,
+      "meanMs": 2.8427830566209695,
+      "p50Ms": 2.001459000000068,
+      "p95Ms": 6.250207999999475,
+      "p99Ms": 15.084083000000021,
+      "clientCpuPercent": 100.49041491742582,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 19.072163,
+          "sampledMemoryMiB": 50.08203125
+        }
+      },
+      "cpuUsecPerRequest": 170.59790153493864
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 32,
+      "round": 3,
+      "requests": 23209,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10012.947087999999,
+      "requestsPerSecond": 2317.898995772662,
+      "meanMs": 13.757234626653407,
+      "p50Ms": 12.719375000000582,
+      "p95Ms": 21.58933300000001,
+      "p99Ms": 29.352666999999997,
+      "clientCpuPercent": 30.116617749972875,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 2.524464,
+          "sampledMemoryMiB": 13.390625
+        },
+        "php": {
+          "cpuSeconds": 49.244795,
+          "sampledMemoryMiB": 59.74609375
+        }
+      },
+      "cpuUsecPerRequest": 2230.568270929381
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 32,
+      "round": 3,
+      "requests": 16889,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10010.458754,
+      "requestsPerSecond": 1687.1354665191002,
+      "meanMs": 18.90143505630885,
+      "p50Ms": 17.6240829999997,
+      "p95Ms": 33.59591699999987,
+      "p99Ms": 46.368250000000444,
+      "clientCpuPercent": 30.599936279403806,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 43.556565,
+          "sampledMemoryMiB": 90.50390625
+        }
+      },
+      "cpuUsecPerRequest": 2578.990171117295
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 32,
+      "round": 3,
+      "requests": 161831,
+      "errors": 0,
+      "connections": 32,
+      "elapsedMs": 10000.808046999999,
+      "requestsPerSecond": 16181.792435116822,
+      "meanMs": 1.9653662819360918,
+      "p50Ms": 1.74474999999984,
+      "p95Ms": 3.432541999998648,
+      "p99Ms": 4.499792000000525,
+      "clientCpuPercent": 100.16907586787524,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 21.823696,
+          "sampledMemoryMiB": 91.55859375
+        }
+      },
+      "cpuUsecPerRequest": 134.85485475588732
+    },
+    {
+      "name": "direct",
+      "concurrency": 128,
+      "round": 1,
+      "requests": 163854,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10002.577672,
+      "requestsPerSecond": 16381.17746975092,
+      "meanMs": 7.773328826308888,
+      "p50Ms": 7.09091699999999,
+      "p95Ms": 12.895583999999872,
+      "p99Ms": 16.85850000000005,
+      "clientCpuPercent": 102.86190557461337,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 11.955895,
+          "sampledMemoryMiB": 14.65234375
+        },
+        "php": {
+          "cpuSeconds": 12.105632,
+          "sampledMemoryMiB": 21.63671875
+        }
+      },
+      "cpuUsecPerRequest": 146.84735801384159
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 128,
+      "round": 1,
+      "requests": 145892,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10004.158296000001,
+      "requestsPerSecond": 14583.135900431775,
+      "meanMs": 8.732363757731727,
+      "p50Ms": 8.136541000000761,
+      "p95Ms": 11.797209000000066,
+      "p99Ms": 17.98712500000056,
+      "clientCpuPercent": 100.28025050354519,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 23.008432,
+          "sampledMemoryMiB": 52.10546875
+        }
+      },
+      "cpuUsecPerRequest": 157.70866120143668
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 128,
+      "round": 1,
+      "requests": 146613,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10002.676963,
+      "requestsPerSecond": 14657.376274603579,
+      "meanMs": 8.691062329513855,
+      "p50Ms": 8.200249999999869,
+      "p95Ms": 10.742999999999483,
+      "p99Ms": 16.611208000000033,
+      "clientCpuPercent": 100.77403316418588,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 19.540196,
+          "sampledMemoryMiB": 54.21484375
+        }
+      },
+      "cpuUsecPerRequest": 133.27737649458098
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 128,
+      "round": 1,
+      "requests": 22904,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10048.814837999998,
+      "requestsPerSecond": 2279.273762054765,
+      "meanMs": 55.782676731400514,
+      "p50Ms": 52.74937500000033,
+      "p95Ms": 71.66233300000022,
+      "p99Ms": 127.5219589999997,
+      "clientCpuPercent": 31.489613959588024,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 2.663041,
+          "sampledMemoryMiB": 17.63671875
+        },
+        "php": {
+          "cpuSeconds": 48.639142,
+          "sampledMemoryMiB": 59.84375
+        }
+      },
+      "cpuUsecPerRequest": 2239.8787548026544
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 128,
+      "round": 1,
+      "requests": 23000,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10045.512379,
+      "requestsPerSecond": 2289.579578646598,
+      "meanMs": 55.55996704700027,
+      "p50Ms": 53.74208300000009,
+      "p95Ms": 70.84883400000012,
+      "p99Ms": 94.00450000000001,
+      "clientCpuPercent": 29.005110840250154,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 54.026573,
+          "sampledMemoryMiB": 98.6875
+        }
+      },
+      "cpuUsecPerRequest": 2348.9814347826086
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 128,
+      "round": 1,
+      "requests": 146437,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10002.991087999999,
+      "requestsPerSecond": 14639.321250188044,
+      "meanMs": 8.697036444088683,
+      "p50Ms": 8.221875000000182,
+      "p95Ms": 10.827457999999979,
+      "p99Ms": 16.407875000000786,
+      "clientCpuPercent": 101.5288918150039,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 20.497207,
+          "sampledMemoryMiB": 101.2890625
+        }
+      },
+      "cpuUsecPerRequest": 139.97286887876697
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 128,
+      "round": 2,
+      "requests": 147364,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10002.737796,
+      "requestsPerSecond": 14732.366578571065,
+      "meanMs": 8.646053176386307,
+      "p50Ms": 8.161165999999866,
+      "p95Ms": 11.41274999999996,
+      "p99Ms": 16.531165999999757,
+      "clientCpuPercent": 101.44413666484155,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 20.586898,
+          "sampledMemoryMiB": 101.74609375
+        }
+      },
+      "cpuUsecPerRequest": 139.70099888710948
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 128,
+      "round": 2,
+      "requests": 21696,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10042.373880000001,
+      "requestsPerSecond": 2160.4453547790035,
+      "meanMs": 58.686793660997,
+      "p50Ms": 56.196750000000065,
+      "p95Ms": 75.15387499999997,
+      "p99Ms": 100.25062500000013,
+      "clientCpuPercent": 29.91849373367485,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 50.825684,
+          "sampledMemoryMiB": 98.62890625
+        }
+      },
+      "cpuUsecPerRequest": 2342.6292404129795
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 128,
+      "round": 2,
+      "requests": 24190,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10047.324671,
+      "requestsPerSecond": 2407.6060834204527,
+      "meanMs": 52.835695162587925,
+      "p50Ms": 50.896833000000015,
+      "p95Ms": 61.175999999999476,
+      "p99Ms": 92.57404200000002,
+      "clientCpuPercent": 32.15419134732169,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 2.690535,
+          "sampledMemoryMiB": 14.8828125
+        },
+        "php": {
+          "cpuSeconds": 50.359015,
+          "sampledMemoryMiB": 59.703125
+        }
+      },
+      "cpuUsecPerRequest": 2193.0363786688713
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 128,
+      "round": 2,
+      "requests": 146566,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10004.024629,
+      "requestsPerSecond": 14650.703635327885,
+      "meanMs": 8.689700098597285,
+      "p50Ms": 8.203083000000333,
+      "p95Ms": 10.829666000000088,
+      "p99Ms": 16.687208000000055,
+      "clientCpuPercent": 101.80513720924388,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 19.790785,
+          "sampledMemoryMiB": 57.1796875
+        }
+      },
+      "cpuUsecPerRequest": 135.02985003343204
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 128,
+      "round": 2,
+      "requests": 142972,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10004.10988,
+      "requestsPerSecond": 14291.326436330586,
+      "meanMs": 8.913056437973758,
+      "p50Ms": 8.418000000001484,
+      "p95Ms": 11.18637499999977,
+      "p99Ms": 17.66145800000004,
+      "clientCpuPercent": 100.20283783608342,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 22.689535,
+          "sampledMemoryMiB": 50.9765625
+        }
+      },
+      "cpuUsecPerRequest": 158.6991508826903
+    },
+    {
+      "name": "direct",
+      "concurrency": 128,
+      "round": 2,
+      "requests": 156442,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10005.299837,
+      "requestsPerSecond": 15635.913220858329,
+      "meanMs": 8.142941578297371,
+      "p50Ms": 7.078542000000198,
+      "p95Ms": 13.916291999999885,
+      "p99Ms": 20.312917000000198,
+      "clientCpuPercent": 102.90933972736673,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 11.470076,
+          "sampledMemoryMiB": 17.23828125
+        },
+        "php": {
+          "cpuSeconds": 11.497107,
+          "sampledMemoryMiB": 18.14453125
+        }
+      },
+      "cpuUsecPerRequest": 146.80957159841986
+    },
+    {
+      "name": "direct",
+      "concurrency": 128,
+      "round": 3,
+      "requests": 150062,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10002.923089,
+      "requestsPerSecond": 15001.814836007285,
+      "meanMs": 8.49150743060869,
+      "p50Ms": 7.235541999999441,
+      "p95Ms": 14.32100000000014,
+      "p99Ms": 26.064915999999982,
+      "clientCpuPercent": 103.44560192989003,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 11.766257,
+          "sampledMemoryMiB": 14.34765625
+        },
+        "php": {
+          "cpuSeconds": 12.068418,
+          "sampledMemoryMiB": 18.27734375
+        }
+      },
+      "cpuUsecPerRequest": 158.83218269781824
+    },
+    {
+      "name": "frankenphp",
+      "concurrency": 128,
+      "round": 3,
+      "requests": 135486,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10002.773546,
+      "requestsPerSecond": 13544.843275411286,
+      "meanMs": 9.402576927165931,
+      "p50Ms": 8.571458000000348,
+      "p95Ms": 13.276124999999979,
+      "p99Ms": 22.458583999999973,
+      "clientCpuPercent": 100.28534539814125,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 22.705501,
+          "sampledMemoryMiB": 50.41796875
+        }
+      },
+      "cpuUsecPerRequest": 167.58558817885242
+    },
+    {
+      "name": "frankenphp-worker",
+      "concurrency": 128,
+      "round": 3,
+      "requests": 144006,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10002.644588000001,
+      "requestsPerSecond": 14396.792641494181,
+      "meanMs": 8.84197293080838,
+      "p50Ms": 8.329208000000108,
+      "p95Ms": 11.40504199999998,
+      "p99Ms": 17.635582999999997,
+      "clientCpuPercent": 101.76178819960687,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 19.789768,
+          "sampledMemoryMiB": 57.2890625
+        }
+      },
+      "cpuUsecPerRequest": 137.4232184770079
+    },
+    {
+      "name": "boot-fpm",
+      "concurrency": 128,
+      "round": 3,
+      "requests": 23402,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10059.363087,
+      "requestsPerSecond": 2326.3898318018832,
+      "meanMs": 54.650241676737146,
+      "p50Ms": 52.022374999999556,
+      "p95Ms": 68.41312499999913,
+      "p99Ms": 103.72124999999994,
+      "clientCpuPercent": 32.121715580341494,
+      "services": {
+        "nginx": {
+          "cpuSeconds": 2.719483,
+          "sampledMemoryMiB": 18.3046875
+        },
+        "php": {
+          "cpuSeconds": 49.29375,
+          "sampledMemoryMiB": 59.640625
+        }
+      },
+      "cpuUsecPerRequest": 2222.597769421417
+    },
+    {
+      "name": "boot-frankenphp",
+      "concurrency": 128,
+      "round": 3,
+      "requests": 22347,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10046.655963,
+      "requestsPerSecond": 2224.322210524569,
+      "meanMs": 56.964921700586146,
+      "p50Ms": 54.56241599999976,
+      "p95Ms": 71.53345799999988,
+      "p99Ms": 130.206709,
+      "clientCpuPercent": 30.262596939689796,
+      "services": {
+        "frankenphp": {
+          "cpuSeconds": 52.513952,
+          "sampledMemoryMiB": 99.515625
+        }
+      },
+      "cpuUsecPerRequest": 2349.932966393699
+    },
+    {
+      "name": "boot-frankenphp-worker",
+      "concurrency": 128,
+      "round": 3,
+      "requests": 139979,
+      "errors": 0,
+      "connections": 128,
+      "elapsedMs": 10003.237963,
+      "requestsPerSecond": 13993.368998893624,
+      "meanMs": 9.099296961115485,
+      "p50Ms": 8.45049999999992,
+      "p95Ms": 12.003749999999854,
+      "p99Ms": 19.433999999999287,
+      "clientCpuPercent": 101.24307786598638,
+      "services": {
+        "frankenphp-worker": {
+          "cpuSeconds": 20.405618,
+          "sampledMemoryMiB": 101.50390625
+        }
+      },
+      "cpuUsecPerRequest": 145.77628072782346
+    }
+  ],
+  "images": [
+    {
+      "Id": "sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce",
+      "RepoTags": ["nginx:stable-alpine"],
+      "RepoDigests": [
+        "nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
+      ]
+    },
+    {
+      "Id": "sha256:ff9e382560ae37f74671aacae0803d72bb60604a6b06e196be4adc3bf80a9b5c",
+      "RepoTags": ["php:8.4-fpm-alpine"],
+      "RepoDigests": ["php@sha256:ff9e382560ae37f74671aacae0803d72bb60604a6b06e196be4adc3bf80a9b5c"]
+    },
+    {
+      "Id": "sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
+      "RepoTags": ["caddy:2-alpine"],
+      "RepoDigests": [
+        "caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+      ]
+    },
+    {
+      "Id": "sha256:5eade7c40d35e579b42ac4d86f3d5c4448b45986ce1b19754cc8e352f92a9ad7",
+      "RepoTags": ["dunglas/frankenphp:1-php8.4"],
+      "RepoDigests": [
+        "dunglas/frankenphp@sha256:5eade7c40d35e579b42ac4d86f3d5c4448b45986ce1b19754cc8e352f92a9ad7"
+      ]
+    },
+    {
+      "Id": "sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f",
+      "RepoTags": ["node:24-alpine"],
+      "RepoDigests": [
+        "node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
+      ]
+    }
+  ],
+  "versions": {
+    "nginx": "nginx version: nginx/1.30.9",
+    "php": "PHP 8.4.29 (cli) (built: Dec 17 2026 14:54:13) (NTS)\nCopyright (c) The PHP Group\nBuilt by https://github.com/docker-library/php\nZend Engine v4.4.29, Copyright (c) Zend Technologies\n    with Zend OPcache v8.4.29, Copyright (c), by Zend Technologies",
+    "caddy": "v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=",
+    "frankenphp": "FrankenPHP v1.14.2 PHP 8.4.29 Caddy v2.11.9 h1:bhZtcRKQOq0fuLvEgCdPYvUxXyGn9kzjG4lh2332DTE=",
+    "load": "v24.24.0"
+  }
+}

@@ -1,0 +1,18 @@
+{
+    auto_https off
+    servers {
+        protocols h1
+    }
+    frankenphp {
+        num_threads 16
+        worker /app/boot/worker.php 16
+    }
+}
+https://benchmark:443 {
+    tls /certs/cert.pem /certs/key.pem {
+        protocols tls1.3 tls1.3
+    }
+    root * /app/boot
+    rewrite * /worker.php
+    php_server
+}

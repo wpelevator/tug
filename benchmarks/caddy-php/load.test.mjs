@@ -104,6 +104,17 @@ test('HTTPS load validates timestamp responses, reuses connections, and detects 
   }
 });
 
+test('FrankenPHP worker cases route every request to the worker script', async () => {
+  for (const file of ['Caddyfile.frankenphp-worker', 'Caddyfile.boot-frankenphp-worker']) {
+    const config = await readFile(new URL(file, import.meta.url), 'utf8');
+    assert.match(
+      config,
+      /rewrite \* \/worker\.php\n\s+php_server/,
+      `${file} must rewrite requests to worker.php, otherwise index.php runs in classic mode and the worker never serves traffic`,
+    );
+  }
+});
+
 test('PHP cases share the same backend and static cases have no PHP service in their request path', async () => {
   const compose = {};
   for (const stack of new Set(Object.values(cases).map((entry) => entry.stack))) {
@@ -142,6 +153,17 @@ test('PHP cases share the same backend and static cases have no PHP service in t
         compose.frankenphp.services.php,
         undefined,
         'FrankenPHP embeds PHP and must not use a separate PHP-FPM service',
+      );
+    } else if (entry.stack === 'boot') {
+      const service = compose.boot.services[entry.target];
+      assert.ok(
+        service.volumes.includes(
+          './opcache.boot.ini:/usr/local/etc/php/conf.d/zz-benchmark.ini:ro',
+        ) ||
+          compose.boot.services.php.volumes.includes(
+            './opcache.boot.ini:/usr/local/etc/php/conf.d/zz-benchmark.ini:ro',
+          ),
+        'every boot-fixture PHP runtime must load the shared OPcache settings',
       );
     } else if (entry.workload === 'php') {
       assert.deepEqual(

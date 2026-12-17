@@ -14,6 +14,24 @@ export const cases = {
     services: ['frankenphp-worker'],
     workload: 'php',
   },
+  'boot-fpm': {
+    stack: 'boot',
+    target: 'nginx',
+    services: ['nginx', 'php'],
+    workload: 'boot',
+  },
+  'boot-frankenphp': {
+    stack: 'boot',
+    target: 'frankenphp',
+    services: ['frankenphp'],
+    workload: 'boot',
+  },
+  'boot-frankenphp-worker': {
+    stack: 'boot',
+    target: 'frankenphp-worker',
+    services: ['frankenphp-worker'],
+    workload: 'boot',
+  },
   'static-nginx': { stack: 'static', target: 'nginx', services: ['nginx'], workload: 'static' },
   'static-proxy': {
     stack: 'static',
