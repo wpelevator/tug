@@ -151,11 +151,13 @@ try {
     `type=bind,source=${cwd}index.html,target=/input.html,readonly`,
     '--mount',
     `type=bind,source=${cwd}worker.php,target=/input-worker.php,readonly`,
+    '--mount',
+    `type=bind,source=${cwd}boot,target=/input-boot,readonly`,
     '--entrypoint',
     'node',
     'node:24-alpine',
     '-e',
-    "const fs=require('node:fs');fs.copyFileSync('/input.php','/app/index.php');fs.copyFileSync('/input.html','/app/index.html');fs.copyFileSync('/input-worker.php','/app/worker.php')",
+    "const fs=require('node:fs');fs.copyFileSync('/input.php','/app/index.php');fs.copyFileSync('/input.html','/app/index.html');fs.copyFileSync('/input-worker.php','/app/worker.php');fs.cpSync('/input-boot','/app/boot',{recursive:true})",
   ]);
   await mkdir(`${cwd}certs`, { recursive: true });
   await command('openssl', [

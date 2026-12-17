@@ -152,7 +152,7 @@ max latency: 9 ms
 
 ## Caddy proxy overhead benchmark
 
-The benchmark compares three HTTPS server arrangements with a timestamp-only PHP document and with a static file, plus two [FrankenPHP](https://frankenphp.dev) cases. Five Compose files in `benchmarks/caddy-php/` define the eight cases:
+The benchmark compares three HTTPS server arrangements with a timestamp-only PHP document and with a static file, plus five [FrankenPHP](https://frankenphp.dev) cases, three of which run a synthetic heavy-bootstrap application. Six Compose files in `benchmarks/caddy-php/` define the eleven cases:
 
 | Case | Compose file | Request path |
 |---|---|---|
@@ -161,11 +161,14 @@ The benchmark compares three HTTPS server arrangements with a timestamp-only PHP
 | `caddy-php` | `compose.caddy-php.yml` | HTTPS → Caddy → PHP-FPM |
 | `frankenphp` | `compose.frankenphp.yml` | HTTPS → FrankenPHP (Caddy with embedded PHP, classic mode: each request runs `index.php` from scratch) |
 | `frankenphp-worker` | `compose.frankenphp.yml` | HTTPS → FrankenPHP worker mode: `worker.php` boots once and serves requests in a loop |
+| `boot-fpm` | `compose.boot.yml` | HTTPS → nginx → PHP-FPM, running the heavy-bootstrap fixture `boot/index.php` |
+| `boot-frankenphp` | `compose.boot.yml` | HTTPS → FrankenPHP classic mode, same fixture: the application boots on every request |
+| `boot-frankenphp-worker` | `compose.boot.yml` | HTTPS → FrankenPHP worker mode: `boot/worker.php` boots the application once |
 | `static-nginx` | `compose.static.yml` | HTTPS → nginx → static file |
 | `static-proxy` | `compose.static.yml` | HTTPS → Caddy → HTTP → nginx → static file |
 | `static-caddy` | `compose.static.yml` | HTTPS → Caddy → static file |
 
-The FrankenPHP cases use `dunglas/frankenphp:1-php8.4` with 16 PHP threads (16 worker-mode workers) to match the 16 FPM workers; they have no separate PHP service, so there is no FastCGI hop. That image is Debian-based, while `php:8.4-fpm-alpine` uses musl, and the PHP patch versions differ slightly (see the raw report). Worker mode only helps applications written for it, such as Laravel Octane or the Symfony Runtime; `worker.php` is a minimal loop around the same response code. All other PHP cases use the same PHP image, 16 static PHP-FPM workers, and PHP document printing the current UTC time with microseconds. The static cases serve the same 28-byte file containing a fixed timestamp in the same format, with no PHP-FPM service running in that stack. There is no database, application response cache or response compression. Access logging is disabled in all paths. Both PHP nginx instances have the same configuration, with HTTP and HTTPS listeners; the proxy case uses only nginx's HTTP listener. The static nginx configuration changes only the content handler to serve the file and adds the same `Cache-Control: no-store` response header as PHP and direct static Caddy. No host ports are published.
+The FrankenPHP cases use `dunglas/frankenphp:1-php8.4` with 16 PHP threads (16 worker-mode workers) to match the 16 FPM workers; they have no separate PHP service, so there is no FastCGI hop. That image is Debian-based, while `php:8.4-fpm-alpine` uses musl, and the PHP patch versions differ slightly (see the raw report). Worker mode only helps applications written for it, such as Laravel Octane or the Symfony Runtime; `worker.php` is a minimal loop around the same response code. Worker cases must route every request to the worker script: the worker Caddyfiles contain `rewrite * /worker.php`, because without it `/` resolves to `index.php`, which runs in classic mode and the worker never serves traffic (a unit test guards this). The boot cases run `boot/app.php`, a deterministic synthetic application whose `boot()` registers 1,500 service definitions, sorts event hooks, compiles 400 route regexes and decodes a 600-entry configuration tree, about 2.4 ms of CPU in the PHP CLI, then answers each request with a route lookup. `index.php` runs `boot()` per request; `worker.php` runs it once. All three boot cases load the same `opcache.boot.ini` (OPcache on, 128 MiB, no timestamp validation); both images already ship with OPcache enabled, so OPcache is on in every PHP case, and it removes compile cost but not the boot work itself. All other PHP cases use the same PHP image, 16 static PHP-FPM workers, and PHP document printing the current UTC time with microseconds. The static cases serve the same 28-byte file containing a fixed timestamp in the same format, with no PHP-FPM service running in that stack. There is no database, application response cache or response compression. Access logging is disabled in all paths. Both PHP nginx instances have the same configuration, with HTTP and HTTPS listeners; the proxy case uses only nginx's HTTP listener. The static nginx configuration changes only the content handler to serve the file and adds the same `Cache-Control: no-store` response header as PHP and direct static Caddy. No host ports are published.
 
 Run from the repository root with Docker Compose, Node and OpenSSL installed:
 
@@ -176,7 +179,7 @@ node benchmarks/caddy-php/run.mjs
 
 The driver generates a temporary self-signed certificate shared by all stacks, pulls the official images, records their image IDs/digests and versions, and creates uniquely named Compose projects. It copies the two application files once into a shared native Docker volume, then mounts that volume read-only in application containers. Application file operations therefore stay inside the Linux VM; they do not cross macOS bind mounts. This matters particularly for the filesystem checks in Caddy's standard `php_fastcgi` handler and `file_server`. Configuration files remain read-only bind mounts loaded at startup. It runs a Node HTTPS load generator on each stack's Docker network, so requests do not traverse Docker Desktop's host port forwarding. Certificate verification is disabled only in this test client. All cases use TLS 1.3, HTTP/1.1 and persistent client connections. Caddy reuses its HTTP connections to nginx; nginx's 180-second idle timeout exceeds Caddy's default upstream idle timeout. PHP-FPM configuration is identical across PHP cases; Caddy uses its standard `php_fastcgi` handler and nginx uses its FastCGI module.
 
-Defaults are three rounds at concurrency 1, 32 and 128, with two seconds of warmup before each ten-second measurement. Each round measures the selected cases sequentially, reversing their order in alternate rounds; all eight cases make 72 measured runs. Override with `BENCH_SECONDS=30 BENCH_ROUNDS=5 BENCH_CONCURRENCY=1,16,64 node benchmarks/caddy-php/run.mjs`. Use `BENCH_CASES=direct,proxy` for the original two-case comparison, or any comma-separated selection of case names above. This is a closed-loop test: each client worker waits for a complete response before sending its next request. Reported latency includes reading the entire response; the first TLS handshakes of each measured run are included and amortized over that run. The generator checks status 200 and the timestamp body format on every request and fails the run on any error. Successful runs should show approximately one TLS connection per concurrent worker.
+Defaults are three rounds at concurrency 1, 32 and 128, with two seconds of warmup before each ten-second measurement. Each round measures the selected cases sequentially, reversing their order in alternate rounds; all eleven cases make 99 measured runs. Override with `BENCH_SECONDS=30 BENCH_ROUNDS=5 BENCH_CONCURRENCY=1,16,64 node benchmarks/caddy-php/run.mjs`. Use `BENCH_CASES=direct,proxy` for the original two-case comparison, or any comma-separated selection of case names above. This is a closed-loop test: each client worker waits for a complete response before sending its next request. Reported latency includes reading the entire response; the first TLS handshakes of each measured run are included and amortized over that run. The generator checks status 200 and the timestamp body format on every request and fails the run on any error. Successful runs should show approximately one TLS connection per concurrent worker.
 
 Raw reports are saved in `benchmarks/caddy-php/results/`. They include successful requests per second, mean/p50/p95/p99 latency, errors, client connection counts, per-service cgroup CPU time, and per-service cgroup memory sampled near the middle of each run. CPU microseconds per request sums the services on that case's request path; it excludes the load generator and host networking work. CPU snapshots bracket the load-container lifecycle and include a small amount of measurement overhead. `clientCpuPercent` measures the Node load-generator process CPU during traffic generation; 100% means roughly one CPU core. This single-process client can limit measured throughput, especially for static files, so a result approaching 100% client CPU is not a measurement of maximum server capacity. Sampled cgroup memory includes charged cache and kernel memory; it is neither process RSS nor a measured peak. The driver removes only its own Compose projects and shared asset volume in a `finally` block; images, generated local certificates and result files remain. Certificates are ignored by Git.
 
@@ -226,31 +229,47 @@ Caddy's median sampled cgroup memory at concurrency 128 was 44.2 MiB in the PHP 
 
 ### FrankenPHP comparison: 17 December 2026
 
-The [raw four-case report](../benchmarks/caddy-php/results/2026-12-17T16-20-46-425Z.json) was run with `BENCH_CASES=direct,caddy-php,frankenphp,frankenphp-worker` on Docker Desktop 29.x on ARM64 Linux with 6 vCPUs, and 9 containers already running. It used nginx 1.30.9, Caddy 2.11.9, FrankenPHP 1.14.1 (PHP 8.4.28, Caddy 2.11.9), PHP-FPM image PHP 8.4.29 and Node 24.24.0. The 36 measured runs completed 3,543,263 requests with zero errors. Values are medians of three runs, with the throughput range in parentheses; CPU is server CPU per request and excludes the client. Memory sums the sampled cgroup memory of the services on the path (charged cache and kernel memory included).
+The [raw report](../benchmarks/caddy-php/results/2026-12-17T21-22-56-596Z.json) was run with `BENCH_CASES=direct,frankenphp,frankenphp-worker,boot-fpm,boot-frankenphp,boot-frankenphp-worker` on Docker Desktop 29.10 on ARM64 Linux with 6 vCPUs, and 8 containers already running. It used nginx 1.30.9, Caddy 2.11.9, FrankenPHP 1.14.2 (PHP 8.4.29), PHP-FPM image PHP 8.4.29 and Node 24.24.0. The 54 measured runs completed 4,312,454 requests with zero errors. Values are medians of three runs, with the throughput range in parentheses; CPU is server CPU per request and excludes the client. Memory sums the sampled cgroup memory of the services on the path (charged cache and kernel memory included).
+
+An earlier version of this section (first run the same day) reported that worker mode gave no gain. That run was invalid: the worker Caddyfile did not route requests to `worker.php`, so the "worker" case ran in classic mode. The numbers below come from a rerun with the fix.
+
+**Trivial workload** (timestamp-only `index.php`, nothing to boot):
 
 | Concurrency | Case | Requests/sec, median (range) | p50, ms | p95, ms | CPU, µs/request | Client CPU, % | Memory, MiB |
 |---|---|---|---|---|---|---|---|
-| 1 | nginx → PHP-FPM | 2,599 (2,338–2,633) | 0.315 | 0.626 | 242 | 35 | 39 |
-| 1 | Caddy → PHP-FPM | 1,263 (1,209–1,318) | 0.718 | 1.098 | 750 | 25 | 48 |
-| 1 | FrankenPHP | 3,164 (3,000–3,192) | 0.280 | 0.432 | 240 | 41 | 78 |
-| 1 | FrankenPHP worker | 3,315 (3,294–3,352) | 0.269 | 0.395 | 226 | 41 | 118 |
-| 32 | nginx → PHP-FPM | 17,035 (16,246–17,952) | 1.573 | 3.133 | 144 | 100 | 30 |
-| 32 | Caddy → PHP-FPM | 11,579 (11,003–11,791) | 2.400 | 5.397 | 297 | 80 | 68 |
-| 32 | FrankenPHP | 15,853 (14,651–16,314) | 1.769 | 3.551 | 151 | 99 | 83 |
-| 32 | FrankenPHP worker | 11,503 (9,626–15,450) | 2.114 | 6.664 | 145 | 86 | 124 |
-| 128 | nginx → PHP-FPM | 15,436 (14,806–16,192) | 7.149 | 13.711 | 147 | 102 | 35 |
-| 128 | Caddy → PHP-FPM | 8,217 (7,009–12,138) | 13.162 | 31.435 | 302 | 71 | 85 |
-| 128 | FrankenPHP | 13,752 (11,863–13,911) | 8.410 | 13.736 | 157 | 100 | 93 |
-| 128 | FrankenPHP worker | 13,831 (13,324–14,071) | 8.633 | 12.584 | 160 | 99 | 129 |
+| 1 | nginx → PHP-FPM | 1,841 (764–2,666) | 0.322 | 1.352 | 315 | 34 | 30 |
+| 1 | FrankenPHP | 3,051 (2,404–3,186) | 0.271 | 0.484 | 244 | 41 | 38 |
+| 1 | FrankenPHP worker | 3,635 (3,621–3,694) | 0.237 | 0.394 | 195 | 45 | 45 |
+| 32 | nginx → PHP-FPM | 17,025 (16,445–17,384) | 1.583 | 3.324 | 146 | 102 | 31 |
+| 32 | FrankenPHP | 16,049 (15,693–16,854) | 1.744 | 3.521 | 152 | 99 | 43 |
+| 32 | FrankenPHP worker | 15,895 (11,179–16,142) | 1.786 | 3.498 | 131 | 100 | 50 |
+| 128 | nginx → PHP-FPM | 15,636 (15,002–16,381) | 7.091 | 13.916 | 147 | 103 | 35 |
+| 128 | FrankenPHP | 14,291 (13,545–14,583) | 8.418 | 11.797 | 159 | 100 | 51 |
+| 128 | FrankenPHP worker | 14,651 (14,397–14,657) | 8.203 | 10.830 | 135 | 102 | 57 |
+
+**Heavy-bootstrap fixture** (about 2.4 ms of boot work per request in classic mode):
+
+| Concurrency | Case | Requests/sec, median (range) | p50, ms | p95, ms | CPU, µs/request | Client CPU, % | Memory, MiB |
+|---|---|---|---|---|---|---|---|
+| 1 | nginx → PHP-FPM | 393 (373–414) | 2.483 | 2.880 | 2,346 | 11 | 74 |
+| 1 | FrankenPHP | 363 (354–371) | 2.663 | 3.181 | 2,645 | 11 | 46 |
+| 1 | FrankenPHP worker | 3,458 (3,324–3,489) | 0.247 | 0.421 | 208 | 44 | 85 |
+| 32 | nginx → PHP-FPM | 2,318 (2,174–2,349) | 12.719 | 21.589 | 2,231 | 30 | 69 |
+| 32 | FrankenPHP | 1,859 (1,687–2,156) | 16.041 | 30.215 | 2,458 | 29 | 91 |
+| 32 | FrankenPHP worker | 16,182 (15,826–16,273) | 1.751 | 3.437 | 135 | 100 | 94 |
+| 128 | nginx → PHP-FPM | 2,326 (2,279–2,408) | 52.022 | 68.413 | 2,223 | 32 | 77 |
+| 128 | FrankenPHP | 2,224 (2,160–2,290) | 54.562 | 71.533 | 2,349 | 30 | 99 |
+| 128 | FrankenPHP worker | 14,639 (13,993–14,732) | 8.222 | 11.413 | 140 | 101 | 102 |
 
 Reading these numbers:
 
-- FrankenPHP is much faster than the Caddy → PHP-FPM arrangement it replaces: about 2.5× the throughput at concurrency 1 and 1.7× at 128, with about half the CPU per request.
-- It is not faster than nginx → PHP-FPM on this workload. At concurrency 1 it was about 20% faster with lower tail latency; at 32 and 128 it was 7–11% slower, with similar CPU per request.
-- At concurrency 32 and 128 the single-process load generator used about 100% of a core for the nginx and FrankenPHP cases, so those throughput numbers are partly a client limit and the differences between the three fastest cases at high concurrency are within the noise of that limit. Do not read them as server capacity.
-- Worker mode gave only a small gain (about 5% at concurrency 1) and a wide throughput range at 32. The script does almost nothing per request, so bootstrap savings have nothing to save. Worker mode's value is in skipping framework boot, which this test does not exercise. Use a Laravel Octane or Symfony Runtime fixture before drawing a conclusion for real applications.
-- FrankenPHP's sampled memory is 2–3× that of nginx plus PHP-FPM here, because 16 PHP threads are started eagerly (32 threads in worker mode).
-- PHP's opcache is not enabled in any of the images, so the PHP code is compiled on every request outside worker mode.
+- With nothing to boot, worker mode is a small gain: about 19% over FrankenPHP classic at concurrency 1 and within noise at 32 and 128. FrankenPHP is about 1.7× nginx → PHP-FPM at concurrency 1 here, but the nginx c=1 range is wide (764–2,666), so treat that ratio as indicative only. At 32 and 128 it is 6–9% slower than nginx → PHP-FPM, and the load generator is at about 100% of a core, so those differences are partly a client limit and not server capacity.
+- With the heavy bootstrap, worker mode is the whole story. At concurrency 1 it served about 8.8× the requests of nginx → PHP-FPM (3,458 vs 393 req/s) and 9.5× FrankenPHP classic, with median latency of 0.25 ms instead of 2.5–2.7 ms. At concurrency 32 and 128 it served 7× and 6.3× nginx → PHP-FPM; there the client is saturated at about 100% of a core while the other two cases use about 30%, so these ratios are a lower bound.
+- Classic FrankenPHP does not help a heavy application: it was 8% slower than nginx → PHP-FPM at concurrency 1 and 20% slower at 32, with slightly higher CPU per request. Embedding PHP removes the FastCGI hop, which is worth about 100–200 µs per request, and that is small next to 2.3 ms of boot work.
+- CPU per request in worker mode (135–208 µs) matches the trivial workload, which shows the boot work disappears once it is amortized across requests. The remaining gap between workloads is the route lookup.
+- The synthetic fixture is not a real application. Its boot cost is tunable by editing `boot/app.php`, and the ratios scale with it: an application that boots in 90 ms would see a larger gap, one that boots in 0.5 ms a smaller one. Worker mode also changes semantics: state persists between requests, so applications must not leak per-request state (this fixture keeps booted state read-only).
+- FrankenPHP's sampled memory is 1.3–1.5× that of nginx plus PHP-FPM here, because 16 PHP threads are started eagerly; worker mode adds a little more.
+- OPcache is enabled in every case (both images enable it by default). An earlier version of this section said it was not; that was wrong.
 
 ## Example stack benchmarks
 

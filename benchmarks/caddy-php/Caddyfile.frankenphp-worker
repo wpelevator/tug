@@ -13,5 +13,6 @@ https://benchmark:443 {
         protocols tls1.3 tls1.3
     }
     root * /app
+    rewrite * /worker.php
     php_server
 }
