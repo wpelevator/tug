@@ -128,7 +128,22 @@ test('PHP cases share the same backend and static cases have no PHP service in t
         'each measured service must exist in its Compose stack',
       );
     }
-    if (entry.workload === 'php') {
+    if (entry.stack === 'frankenphp') {
+      assert.equal(
+        compose.frankenphp.services[entry.target].image,
+        'dunglas/frankenphp:1-php8.4',
+        'FrankenPHP cases must run the pinned FrankenPHP image with embedded PHP',
+      );
+      assert.ok(
+        compose.frankenphp.services[entry.target].volumes.includes('assets:/app:ro'),
+        'FrankenPHP must read application assets from native Docker storage',
+      );
+      assert.equal(
+        compose.frankenphp.services.php,
+        undefined,
+        'FrankenPHP embeds PHP and must not use a separate PHP-FPM service',
+      );
+    } else if (entry.workload === 'php') {
       assert.deepEqual(
         compose[entry.stack].services.php,
         compose.direct.services.php,

@@ -1,0 +1,23 @@
+services:
+  frankenphp:
+    image: dunglas/frankenphp:1-php8.4
+    volumes:
+      - ./Caddyfile.frankenphp:/etc/frankenphp/Caddyfile:ro
+      - assets:/app:ro
+      - ./certs:/certs:ro
+  frankenphp-worker:
+    image: dunglas/frankenphp:1-php8.4
+    volumes:
+      - ./Caddyfile.frankenphp-worker:/etc/frankenphp/Caddyfile:ro
+      - assets:/app:ro
+      - ./certs:/certs:ro
+  load:
+    image: node:24-alpine
+    profiles: [load]
+    volumes:
+      - ./load.mjs:/load.mjs:ro
+    entrypoint: [node, /load.mjs]
+volumes:
+  assets:
+    external: true
+    name: ${BENCH_ASSET_VOLUME:?Run the benchmark via run.mjs}
