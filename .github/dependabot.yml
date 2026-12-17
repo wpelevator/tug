@@ -1,10 +1,12 @@
 version: 2
 updates:
-  # The root package only. examples/ holds illustrative sample apps (Django, Laravel, ...) that Tug neither ships nor runs,
-  # so their lockfiles are kept out of Dependabot's pull requests.
+  # Security updates only: a limit of 0 stops version-update pull requests while still allowing security ones.
+  # examples/ holds illustrative sample apps (Django, Laravel, ...) that Tug neither ships nor runs, so their
+  # lockfiles are kept out of Dependabot's pull requests.
   - package-ecosystem: npm
     directory: /
     exclude-paths:
       - examples/**
+    open-pull-requests-limit: 0
     schedule:
       interval: weekly
