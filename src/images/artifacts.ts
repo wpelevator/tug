@@ -100,7 +100,7 @@ export async function validateImageArchive(
   let manifestBytes: Buffer | undefined;
   let indexBytes: Buffer | undefined;
   let repositoriesBytes: Buffer | undefined;
-  await scanArchive(file, (entry) => {
+  await scanArchive(file, async (entry) => {
     const name = entry.path.replace(/^\.\//, '');
     if (++entries > 100000 || (expanded += entry.size) > maxExpandedBytes)
       invalid = 'image archive exceeds expanded limits';
@@ -119,7 +119,7 @@ export async function validateImageArchive(
       const chunks: Buffer[] = [];
       let json = false;
       let first = true;
-      entry.on('data', (chunk: Buffer) => {
+      for await (const chunk of entry.body) {
         hash.update(chunk);
         if (first) {
           json = entry.size <= 4 * 1024 ** 2 && (chunk[0] === 123 || chunk[0] === 91);
@@ -133,24 +133,18 @@ export async function validateImageArchive(
             chunks.length = 0;
           } else chunks.push(Buffer.from(chunk));
         }
-      });
-      entry.on('end', () => {
-        blobHashes.set(name, hash.digest('hex'));
-        if (json) blobMetadata.set(name, Buffer.concat(chunks));
-      });
+      }
+      blobHashes.set(name, hash.digest('hex'));
+      if (json) blobMetadata.set(name, Buffer.concat(chunks));
     }
     if (['manifest.json', 'index.json', 'repositories'].includes(name) && !invalid) {
       if (entry.size > 1024 ** 2) {
         throw new Error('image manifest exceeds limit');
       }
-      const chunks: Buffer[] = [];
-      entry.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-      entry.on('end', () => {
-        const value = Buffer.concat(chunks);
-        if (name === 'manifest.json') manifestBytes = value;
-        else if (name === 'index.json') indexBytes = value;
-        else repositoriesBytes = value;
-      });
+      const value = Buffer.from(await entry.bytes());
+      if (name === 'manifest.json') manifestBytes = value;
+      else if (name === 'index.json') indexBytes = value;
+      else repositoriesBytes = value;
     }
   });
   if (invalid) throw new Error(invalid);
@@ -169,16 +163,12 @@ export async function validateImageArchive(
   )
     throw new Error('image archive is missing layers');
   let configBytes: Buffer | undefined;
-  await scanArchive(file, (entry) => {
+  await scanArchive(file, async (entry) => {
     if (entry.path.replace(/^\.\//, '') !== manifest[0].Config) return;
     if (entry.size > 4 * 1024 ** 2) {
       throw new Error('image configuration exceeds limit');
     }
-    const chunks: Buffer[] = [];
-    entry.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-    entry.on('end', () => {
-      configBytes = Buffer.concat(chunks);
-    });
+    configBytes = Buffer.from(await entry.bytes());
   });
   if (invalid) throw new Error(invalid);
   if (!configBytes) throw new Error('image archive is missing its configuration');

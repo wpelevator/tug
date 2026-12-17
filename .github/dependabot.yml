@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # The root package only. examples/ holds illustrative sample apps (Django, Laravel, ...) that Tug neither ships nor runs,
+  # so their lockfiles are kept out of Dependabot's pull requests.
+  - package-ecosystem: npm
+    directory: /
+    exclude-paths:
+      - examples/**
+    schedule:
+      interval: weekly
