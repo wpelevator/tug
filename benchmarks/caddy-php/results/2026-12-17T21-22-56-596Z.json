@@ -2,60 +2,42 @@
   "timestamp": "2026-12-17T21:22:56.596Z",
   "duration": 10,
   "rounds": 3,
-  "concurrencyLevels": [
-    1,
-    32,
-    128
-  ],
+  "concurrencyLevels": [1, 32, 128],
   "cases": {
     "direct": {
       "stack": "direct",
       "target": "nginx",
-      "services": [
-        "nginx",
-        "php"
-      ],
+      "services": ["nginx", "php"],
       "workload": "php"
     },
     "frankenphp": {
       "stack": "frankenphp",
       "target": "frankenphp",
-      "services": [
-        "frankenphp"
-      ],
+      "services": ["frankenphp"],
       "workload": "php"
     },
     "frankenphp-worker": {
       "stack": "frankenphp",
       "target": "frankenphp-worker",
-      "services": [
-        "frankenphp-worker"
-      ],
+      "services": ["frankenphp-worker"],
       "workload": "php"
     },
     "boot-fpm": {
       "stack": "boot",
       "target": "nginx",
-      "services": [
-        "nginx",
-        "php"
-      ],
+      "services": ["nginx", "php"],
       "workload": "boot"
     },
     "boot-frankenphp": {
       "stack": "boot",
       "target": "frankenphp",
-      "services": [
-        "frankenphp"
-      ],
+      "services": ["frankenphp"],
       "workload": "boot"
     },
     "boot-frankenphp-worker": {
       "stack": "boot",
       "target": "frankenphp-worker",
-      "services": [
-        "frankenphp-worker"
-      ],
+      "services": ["frankenphp-worker"],
       "workload": "boot"
     }
   },
@@ -1334,45 +1316,33 @@
   "images": [
     {
       "Id": "sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce",
-      "RepoTags": [
-        "nginx:stable-alpine"
-      ],
+      "RepoTags": ["nginx:stable-alpine"],
       "RepoDigests": [
         "nginx@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce"
       ]
     },
     {
       "Id": "sha256:ff9e382560ae37f74671aacae0803d72bb60604a6b06e196be4adc3bf80a9b5c",
-      "RepoTags": [
-        "php:8.4-fpm-alpine"
-      ],
-      "RepoDigests": [
-        "php@sha256:ff9e382560ae37f74671aacae0803d72bb60604a6b06e196be4adc3bf80a9b5c"
-      ]
+      "RepoTags": ["php:8.4-fpm-alpine"],
+      "RepoDigests": ["php@sha256:ff9e382560ae37f74671aacae0803d72bb60604a6b06e196be4adc3bf80a9b5c"]
     },
     {
       "Id": "sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0",
-      "RepoTags": [
-        "caddy:2-alpine"
-      ],
+      "RepoTags": ["caddy:2-alpine"],
       "RepoDigests": [
         "caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
       ]
     },
     {
       "Id": "sha256:5eade7c40d35e579b42ac4d86f3d5c4448b45986ce1b19754cc8e352f92a9ad7",
-      "RepoTags": [
-        "dunglas/frankenphp:1-php8.4"
-      ],
+      "RepoTags": ["dunglas/frankenphp:1-php8.4"],
       "RepoDigests": [
         "dunglas/frankenphp@sha256:5eade7c40d35e579b42ac4d86f3d5c4448b45986ce1b19754cc8e352f92a9ad7"
       ]
     },
     {
       "Id": "sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f",
-      "RepoTags": [
-        "node:24-alpine"
-      ],
+      "RepoTags": ["node:24-alpine"],
       "RepoDigests": [
         "node@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f"
       ]
